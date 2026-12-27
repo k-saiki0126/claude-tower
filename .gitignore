@@ -1,0 +1,13 @@
+# エンジンが書き出す型定義
+/mods/*/.claude-plugin/types/
+
+# Claude Code の個人設定
+.claude/settings.local.json
+
+*.log
+
+# OS / エディタ
+Thumbs.db
+.DS_Store
+.vscode/
+.idea/

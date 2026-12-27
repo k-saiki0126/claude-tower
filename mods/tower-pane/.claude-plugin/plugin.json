@@ -1,0 +1,11 @@
+{
+  "name": "tower-pane",
+  "version": "0.4.0",
+  "description": "開いている全セッションの状況を Claude のパネルに並べ、そこから各セッションに指示を送る",
+  "author": {
+    "name": "k-saiki"
+  },
+  "license": "MIT",
+  "repository": "https://github.com/k-saiki0126/claude-tower",
+  "types": "./types/index.d.ts"
+}

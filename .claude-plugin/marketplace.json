@@ -1,0 +1,14 @@
+{
+  "name": "claude-tower",
+  "description": "Claude Tower: 開いている全セッションの状況を 1 つのパネルに並べる mod",
+  "owner": {
+    "name": "k-saiki"
+  },
+  "plugins": [
+    {
+      "name": "tower-pane",
+      "source": "./mods/tower-pane",
+      "description": "開いている全セッションの状況を Claude のパネルに並べ、そこから各セッションに指示を送る"
+    }
+  ]
+}
