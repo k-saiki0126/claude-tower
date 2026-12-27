@@ -255,7 +255,12 @@ async function markRead($: Engine, sessions: TowerSession[]): Promise<void> {
 async function tidy($: Engine, s: TowerSession): Promise<void> {
   let line = w.tidied(s.label)
   try {
-    await $.store.set(TIDY + s.id, await $.clock.now())
+    const now = await $.clock.now()
+    // 片付けるのは、用が済んだということ。確認済みにもする。
+    // 自分のセッションの応答は、自分のパネルでは確認済みでも、ほかのセッションのパネルでは未確認のまま。
+    // 片付けの印だけだと、ほかのパネルには「応答完了(未確認)」として出続ける
+    await $.store.set(READ + s.id, now)
+    await $.store.set(TIDY + s.id, now)
   } catch {
     line = w.notTidied
   }

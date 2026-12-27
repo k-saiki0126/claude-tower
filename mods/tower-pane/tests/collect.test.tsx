@@ -1,7 +1,8 @@
 import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { newRecord } from '../hooks/record'
+import { isTidied, newRecord, readAtFor, toSession } from '../hooks/record'
+import { wordsFor } from '../hooks/words'
 import type { SessionRecord } from '../types'
 
 const PANE = {
@@ -210,6 +211,28 @@ test('プロセスが止まっても記録は残る。同じセッションが�
 
   await $.session.end({ ...end, reason: 'clear' })
   expect(store.has('session:me')).toBe(false)
+})
+
+test('自分のセッションを片付けると確認済みにもなり、ほかのセッションのパネルにも出なくなる', { options: { language: 'ja' } }, async ($, on) => {
+  const store = new Map<string, unknown>()
+  const { clock } = engine(on, store, '{}')
+  await $.session.start({ cwd: 'C:/work/claude-tower', surface: 'desktop', isInteractive: true })
+  await $.prompt.submit({ text: '進めて', wait: false, origin: { kind: 'composer' } })
+  await $.turn.complete({ answer: '終わりました。', reason: 'answer', durationMs: 10, isAborted: false, turnId: 't1' })
+  await $.session.state({ status: 'idle' })
+  await clock.advance(3000)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // 自分のパネルでは確認済みなので、片付けられる。ほかのパネルから見ると、まだ未確認
+  const mine = store.get('session:me') as SessionRecord
+  expect(toSession(mine, readAtFor('me', 'other', store.get('read:me'), 1_010_000), 1_010_000, wordsFor('ja')).status).toBe('COMPLETED')
+  await ui.press({ key: 'tidy:me' })
+  expect(await ui.find({ type: 'Button', key: 'fold:me' })).toBeUndefined()
+  // 片付けたあとは、ほかのパネルから見ても確認済みで、片付いている
+  const seen = toSession(mine, readAtFor('me', 'other', store.get('read:me'), 1_010_000), 1_010_000, wordsFor('ja'))
+  expect(seen.status).toBe('IDLE')
+  expect(isTidied(seen, store.get('tidy:me'))).toBe(true)
+  await ui.unmount()
 })
 
 test('会話の行の右クリックに「Tower を開く」が出て、選ぶとパネルが開く', { options: { language: 'ja' } }, async ($, on) => {
