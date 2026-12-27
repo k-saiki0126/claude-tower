@@ -522,7 +522,8 @@ export const register: Register = (on, options) => {
         <Box key={s.id} flexDirection="column" gap={1} width="100%">
           <Box flexDirection="row" gap={1} alignItems="center">
             {/* 縦並びの箱に入れると、ボタンが箱の幅いっぱいに広がる(横並びのままだと中身の幅に縮む) */}
-            <Box flexDirection="column" flexGrow={1} flexShrink={1}>
+            {/* minWidth 0 が無いと、箱は中身の幅より狭くならず、長い名前がパネルの外へはみ出す */}
+            <Box flexDirection="column" flexGrow={1} flexShrink={1} minWidth={0}>
               {/* 見出しの行は丸ごと 1 つのボタン。行のどこを押しても開閉する */}
               <Button
                 key={`fold:${s.id}`}
@@ -539,14 +540,15 @@ export const register: Register = (on, options) => {
                 <Box
                   flexDirection="column"
                   width="100%"
+                  minWidth={0}
                   paddingY={1}
                   paddingX={1}
                   borderStyle="round"
                   borderColor={urgent(s) ? st.color : 'promptBorder'}
                 >
-                  <Box flexDirection="row" gap={1} alignItems="center" width="100%">
+                  <Box flexDirection="row" gap={1} alignItems="center" width="100%" minWidth={0}>
                     <Text color={st.color}>●</Text>
-                    <Box flexGrow={1} flexShrink={1}>
+                    <Box flexGrow={1} flexShrink={1} minWidth={0}>
                       <Text weight="semibold" wrap="truncate-end">
                         {`${open ? '▾' : '▸'} ${s.label}`}
                       </Text>
@@ -688,6 +690,12 @@ export const register: Register = (on, options) => {
                   placeholder={s.status === 'WAITING_INPUT' ? w.answerHere : w.instructHere}
                   onSubmit={value => send(s, value)}
                 />
+                {/* ここからの返事は、相手には別セッションからのメッセージとして届き、本人の確認にはならない */}
+                {s.status === 'WAITING_INPUT' && (
+                  <Text size="caption" dimColor>
+                    {w.confirmThere}
+                  </Text>
+                )}
               </Box>
             )}
             </Box>

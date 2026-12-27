@@ -67,6 +67,8 @@ export type Words = {
   notTidied: string
   send: string
   answerHere: string
+  /** 回答待ちのセッションの入力欄に添える。ここからの返事は、相手には別セッションからのメッセージとして届く */
+  confirmThere: string
   instructHere: string
 
   // ---- 送信 ----
@@ -173,6 +175,7 @@ const JA: Words = {
   notTidied: '片付けられませんでした。もう一度押してください',
   send: '送信',
   answerHere: '回答を入力',
+  confirmThere: '実行前の確認(配置・commit・送信など)は、ここからの返事では通りません。セッション切替のアイコンで開いて、直接答えてください',
   instructHere: 'このセッションへの指示を入力',
 
   envelope: '【Claude Tower 経由のユーザー指示】',
@@ -283,6 +286,7 @@ const EN: Words = {
   notTidied: 'Could not tidy it away. Press it again',
   send: 'Send',
   answerHere: 'Type your answer',
+  confirmThere: 'A go-ahead for a guarded action (deploy, commit, send) does not count when sent from here. Open the session with the switch icon and answer there',
   instructHere: 'Type an instruction for this session',
 
   envelope: '[User instruction via Claude Tower]',

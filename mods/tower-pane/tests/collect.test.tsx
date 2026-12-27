@@ -120,6 +120,8 @@ test('自分の出来事を共有の保存先に書き、別のセッション�
   expect((await ui.find({ type: 'Button', key: 'fold:other' }))?.props.label).toBe('▾ 請求の修正')
   expect((await ui.find({ type: 'Text', text: /方針 A/ }))?.text).toBe('方針 A で進めますか?')
   expect(await ui.find({ type: 'Input', key: 'say:other:0' })).toBeDefined()
+  // 回答待ちの入力欄には、実行前の確認は相手のセッションで直接答えるよう案内が付く
+  expect(await ui.find({ type: 'Text', text: /^実行前の確認/ })).toBeDefined()
   // 自分のセッションの応答は、この会話に出ている。未確認には数えず、待機中と出す。送信欄は付かない
   expect((await ui.find({ type: 'Button', key: 'fold:me' }))?.props.label).toBe('▸ claude-tower')
   await ui.press({ key: 'fold:me' })
@@ -133,6 +135,8 @@ test('自分の出来事を共有の保存先に書き、別のセッション�
   expect((await ui.find({ type: 'Button', key: 'fold:done' }))?.props.label).toBe('▸ 資料の整理')
   expect(await ui.find({ type: 'Button', key: 'tidy:done' })).toBeUndefined()
   await ui.press({ key: 'fold:done' })
+  // 回答待ちでないセッションの入力欄には、案内を出さない
+  expect((await ui.findAll({ type: 'Text', text: /^実行前の確認/ })).length).toBe(1)
 
   // 確認済みにすると、未読ではなくなる。結果のお知らせは、しばらくすると消える
   await ui.press({ key: 'read:done' })
