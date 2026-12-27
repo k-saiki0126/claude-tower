@@ -48,6 +48,7 @@ function engine(on: On, store: Map<string, unknown>, reply: string) {
     return { value: { isPlaced: true } }
   })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.end', (_, e) => ({ sessionId: e.sessionId }))
   on('session.id', () => ({ value: 'me' }))
   on('session.cwd', () => ({ value: 'C:/work/claude-tower' }))
   on('session.redact', (_, e) => ({ value: e.text }))
@@ -186,6 +187,29 @@ test('自分の出来事を共有の保存先に書き、別のセッション�
   await band.press({ key: 'band:close' })
   expect(await band.find({ type: 'Text', text: /^要対応/ })).toBeUndefined()
   await band.unmount()
+})
+
+test('プロセスが止まっても記録は残る。同じセッションがまた動き出すと、停止は解ける。/clear では消える', { options: { language: 'ja' } }, async ($, on) => {
+  const store = new Map<string, unknown>()
+  const { clock } = engine(on, store, '{}')
+  const start = { cwd: 'C:/work/claude-tower', surface: 'desktop', isInteractive: true } as const
+  const end = { sessionId: 'me', resume: { id: 'me' } }
+
+  await $.session.start(start)
+  await $.prompt.submit({ text: '進めて', wait: false, origin: { kind: 'composer' } })
+  await $.turn.complete({ answer: '終わりました。', reason: 'answer', durationMs: 10, isAborted: false, turnId: 't1' })
+  await $.session.end({ ...end, reason: 'other' })
+  const kept = store.get('session:me') as SessionRecord
+  expect(kept.endedAt).toBe(1_000_000)
+  expect(kept.lastReport).toBe('終わりました。')
+
+  await $.session.start(start)
+  await $.session.state({ status: 'idle' })
+  await clock.settle()
+  expect((store.get('session:me') as SessionRecord).endedAt).toBe(null)
+
+  await $.session.end({ ...end, reason: 'clear' })
+  expect(store.has('session:me')).toBe(false)
 })
 
 test('会話の行の右クリックに「Tower を開く」が出て、選ぶとパネルが開く', { options: { language: 'ja' } }, async ($, on) => {

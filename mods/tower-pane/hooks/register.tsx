@@ -19,6 +19,7 @@ import {
   isTidied,
   isUnreadDone,
   isRecord,
+  keepsRecord,
   readAtFor,
   needsAttention,
   openerFor,
@@ -54,7 +55,7 @@ const TIDY_ICON =
 const POLL_MS = 3000
 
 const view = atom({ plugin: 'tower-pane', key: 'view' } as const, { kind: 'loading' } as TowerView, {
-  shape: 'view-6',
+  shape: 'view-7',
 })
 // 「まとめて頼む」の進み具合。このパネルの中だけで持つ
 const order = atom({ plugin: 'tower-pane', key: 'order' } as const, { kind: 'none' } as TowerOrder, { shape: 'order-1' })
@@ -329,6 +330,8 @@ function open($: Engine): Promise<unknown> {
         .catch(() => undefined)
       mine = {
         ...base,
+        // 止まっていたセッションが、同じ ID でまた動き出した
+        endedAt: null,
         seenAt: now,
         hostId: text(await $.env.get('CLAUDE_CODE_HOST_SESSION_ID')),
         project: cwd.split(/[\\/]/).filter(part => part !== '').pop() ?? '',
@@ -422,10 +425,13 @@ export const register: Register = (on, options) => {
   })
 
   on('session.end', async ($, e, next) => {
+    // プロセスが止まっただけなら、記録は消さずに「停止中」として残す。未確認の応答が一覧から消えないようにする
+    const isKept = keepsRecord(e.reason)
+    if (isKept) void record($, () => ({ kind: 'end' }))
     await saving
     const id = mine?.id
     mine = null
-    if (id !== undefined) {
+    if (id !== undefined && !isKept) {
       try {
         await forget($, id)
       } catch {
@@ -583,14 +589,14 @@ export const register: Register = (on, options) => {
                 {Svg !== null ? <Svg source={TIDY_ICON} alt={w.tidy} width={20} height={20} /> : '⊟'}
               </Button>
             )}
-            {s.hostId !== null && openerFor(platform, '') !== null && (
+            {s.openId !== null && openerFor(platform, '') !== null && (
               <Button
                 key={`open:${s.id}`}
                 plain
                 label={w.switchSession}
                 onPress={async () => {
                   // Claude Desktop がそのセッションを開くリンクを、OS の既定の開き方で開く
-                  const command = openerFor(platform, sessionLink(s.hostId ?? ''))
+                  const command = openerFor(platform, sessionLink(s.openId ?? ''))
                   if (command !== null) await $.process.run(command)
                 }}
               >
@@ -680,6 +686,11 @@ export const register: Register = (on, options) => {
                   onPress={() => markRead($, [s])}
                 />
               </Box>
+            )}
+            {open && s.hostId === null && s.openId !== null && s.id !== self && (
+              <Text size="caption" dimColor>
+                {w.resumeThere}
+              </Text>
             )}
             {open && s.hostId !== null && s.id !== self && (
               <Box flexDirection="column" width="100%">

@@ -61,6 +61,7 @@ export function newRecord(id: string, at: number): SessionRecord {
     since: at,
     tool: null,
     seenAt: at,
+    endedAt: null,
   }
 }
 
@@ -143,6 +144,16 @@ function step(r: SessionRecord, ev: SessionEvent, at: number, w: Words): Session
         : { ...next, isBusy: false }
     case 'beat':
       return next
+    case 'end':
+      // 途中だった作業と承認待ちは、プロセスと一緒に終わった。読む応答・質問・エラーは残す
+      return {
+        ...next,
+        status: r.status === 'RUNNING' || r.status === 'WAITING_APPROVAL' ? 'IDLE' : r.status,
+        isTurnOpen: false,
+        isBusy: false,
+        tool: null,
+        endedAt: at,
+      }
   }
 }
 
@@ -228,8 +239,15 @@ export const isUnreadDone = (s: Pick<TowerSession, 'status' | 'isUnread'>): bool
 export const readAtFor = (id: string, self: string | null, marked: unknown, now: number): number =>
   id === self ? now : typeof marked === 'number' ? marked : 0
 
-/** 一覧から片付けられるか。用が残っていないもの(待機中・切断)だけ。未読や要対応は、読まずに隠せないようにする */
-export const canTidy = (s: Pick<TowerSession, 'status'>): boolean => s.status === 'IDLE' || s.status === 'DISCONNECTED'
+/** 一覧から片付けられるか。用が残っていないもの(待機中・停止中・切断)だけ。未読や要対応は、読まずに隠せないようにする */
+export const canTidy = (s: Pick<TowerSession, 'status'>): boolean =>
+  s.status === 'IDLE' || s.status === 'STOPPED' || s.status === 'DISCONNECTED'
+
+/**
+ * セッションが終わるとき、記録を残すか。プロセスが止まっただけなら残す(Claude Desktop のセッションは残っていて、開けば続けられる)。
+ * 会話そのものが別の ID に移る(clear、resume)ときと、mod が外される(unload)ときは消す
+ */
+export const keepsRecord = (reason: string): boolean => reason !== 'clear' && reason !== 'resume' && reason !== 'unload'
 
 /** 片付けたままか。tidiedAt は片付けた時刻。そのあとに動き(指示、応答、要対応)があれば、また出す */
 export const isTidied = (s: Pick<TowerSession, 'status' | 'since'>, tidiedAt: unknown): boolean =>
@@ -292,7 +310,9 @@ export function toolDetail(input: Record<string, unknown>): string | null {
 
 /** パネルに出す形にする。readAt は確認済みとして扱う時刻(readAtFor) */
 export function toSession(r: SessionRecord, readAt: number, now: number, w: Words): TowerSession {
-  const isStale = now - r.seenAt > STALE_MS
+  // 止まったセッションは生存の印を書かない。切断(印が途絶えた)とは分ける
+  const isEnded = (r.endedAt ?? null) !== null
+  const isStale = !isEnded && now - r.seenAt > STALE_MS
   const isUnread = r.completedAt !== null && r.completedAt > readAt
   // 質問で終わった応答を読んだうえで答えないと決めたものは、終わった応答として扱う
   const isDone = r.status === 'COMPLETED' || (r.status === 'WAITING_INPUT' && r.isInferred && !isUnread)
@@ -300,7 +320,8 @@ export function toSession(r: SessionRecord, readAt: number, now: number, w: Word
   const isBackground = !isStale && isDone && r.isBusy === true
   // 「応答完了」は、読む応答があるという知らせ。読んだあとは、次の指示を待っているだけ
   const rested = isDone && !isUnread ? 'IDLE' : r.status
-  const status = isStale ? 'DISCONNECTED' : isBackground ? 'RUNNING' : rested
+  const stopped = isEnded && rested === 'IDLE' ? 'STOPPED' : rested
+  const status = isStale ? 'DISCONNECTED' : isBackground ? 'RUNNING' : stopped
   const hasQuestion = status === 'WAITING_INPUT'
   // 古い版の mod が書いた記録には、since と tool が無い
   const since = r.since ?? r.completedAt ?? r.seenAt
@@ -310,7 +331,8 @@ export function toSession(r: SessionRecord, readAt: number, now: number, w: Word
 
   return {
     id: r.id,
-    hostId: isStale ? null : r.hostId,
+    hostId: isStale || isEnded ? null : r.hostId,
+    openId: isStale ? null : r.hostId,
     label: r.title ?? (r.project !== '' ? r.project : w.noName),
     place: r.project,
     status,
@@ -322,7 +344,8 @@ export function toSession(r: SessionRecord, readAt: number, now: number, w: Word
     lastPrompt: r.lastPrompt,
     lastReport: r.lastReport,
     question: hasQuestion ? r.question : null,
-    replies: hasQuestion && r.suggestion !== null ? r.suggestion.replies : [],
+    // 止まったセッションには送れないので、返事の候補は出さない
+    replies: hasQuestion && !isEnded && r.suggestion !== null ? r.suggestion.replies : [],
     approval: status === 'WAITING_APPROVAL' ? called : null,
     error: r.error,
   }

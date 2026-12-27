@@ -1,6 +1,9 @@
 export type TowerSession = {
   id: string
+  /** 送り先にできるセッションの、Claude Desktop のセッションID。切断・停止中は null */
   hostId: string | null
+  /** セッションを切り替えるときに開く ID。停止中のセッションも開ける。切断は null */
+  openId: string | null
   label: string
   place: string
   status: string
@@ -69,6 +72,8 @@ export type SessionRecord = {
   tool: { name: string; detail: string | null } | null
   /** 生存の印。最後に記録を書いた時刻 */
   seenAt: number
+  /** プロセスが止まった時刻。動いているあいだは null。古い版の記録には無い */
+  endedAt?: number | null
 }
 
 /** セッションで起きたこと。record.ts の apply が記録に反映する */
@@ -83,6 +88,8 @@ export type SessionEvent =
   | { kind: 'suggest'; ask: string; replies: string[] }
   | { kind: 'complete'; reason: 'answer' | 'aborted' | 'refusal' | 'error'; text: string }
   | { kind: 'beat' }
+  /** セッションのプロセスが止まった(Claude Desktop は、手の空いたセッションのプロセスを止める) */
+  | { kind: 'end' }
 
 export type TowerView =
   | { kind: 'loading' }

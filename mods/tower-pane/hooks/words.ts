@@ -69,6 +69,8 @@ export type Words = {
   answerHere: string
   /** 回答待ちのセッションの入力欄に添える。ここからの返事は、相手には別セッションからのメッセージとして届く */
   confirmThere: string
+  /** 止まったセッションのカードに添える */
+  resumeThere: string
   instructHere: string
 
   // ---- 送信 ----
@@ -125,7 +127,7 @@ const JA: Words = {
     COMPLETED: '応答完了',
     RUNNING: '作業中',
     IDLE: '待機中',
-    STOPPED: '終了',
+    STOPPED: '停止中',
     DISCONNECTED: '切断',
     UNKNOWN: '状態不明',
   },
@@ -176,6 +178,7 @@ const JA: Words = {
   send: '送信',
   answerHere: '回答を入力',
   confirmThere: '実行前の確認(配置・commit・送信など)は、ここからの返事では通りません。セッション切替のアイコンで開いて、直接答えてください',
+  resumeThere: 'このセッションは止まっています。続けるには、セッション切替のアイコンで開いてください',
   instructHere: 'このセッションへの指示を入力',
 
   envelope: '【Claude Tower 経由のユーザー指示】',
@@ -236,7 +239,7 @@ const EN: Words = {
     COMPLETED: 'Finished',
     RUNNING: 'Working',
     IDLE: 'Idle',
-    STOPPED: 'Ended',
+    STOPPED: 'Stopped',
     DISCONNECTED: 'Disconnected',
     UNKNOWN: 'Unknown',
   },
@@ -287,6 +290,7 @@ const EN: Words = {
   send: 'Send',
   answerHere: 'Type your answer',
   confirmThere: 'A go-ahead for a guarded action (deploy, commit, send) does not count when sent from here. Open the session with the switch icon and answer there',
+  resumeThere: 'This session is stopped. Open it with the switch icon to continue',
   instructHere: 'Type an instruction for this session',
 
   envelope: '[User instruction via Claude Tower]',

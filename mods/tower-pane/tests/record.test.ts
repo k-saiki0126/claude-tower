@@ -9,6 +9,7 @@ import {
   inOrder,
   isTidied,
   isUnreadDone,
+  keepsRecord,
   readAtFor,
   needsAttention,
   bandKey,
@@ -216,6 +217,42 @@ test('生存の印が古いセッションは切断として出し、送信先�
   const stale = toSession(r, 0, r.seenAt + STALE_MS + 1, JA)
   expect(stale.status).toBe('DISCONNECTED')
   expect(stale.hostId).toBe(null)
+})
+
+test('プロセスが止まったセッションは、記録を残して停止中と出す。未確認の応答は読めるまま、送信先にはしない', async () => {
+  const done = { ...run([{ kind: 'prompt', text: 'x' }, { kind: 'complete', reason: 'answer', text: '終わりました。' }, { kind: 'idle' }]), hostId: 'local_1' }
+  const ended = apply(done, { kind: 'end' }, 10_000, JA)
+  // 生存の印が途絶えても、切断にはしない。未確認のあいだは応答完了のまま
+  const unread = toSession(ended, 0, 10_000 + STALE_MS * 3, JA)
+  expect(unread.status).toBe('COMPLETED')
+  expect(unread.isUnread).toBe(true)
+  expect(unread.lastReport).toBe('終わりました。')
+  // 送れないが、切り替えて開くことはできる
+  expect(unread.hostId).toBe(null)
+  expect(unread.openId).toBe('local_1')
+  // 読んだあとは停止中。片付けられる
+  const read = toSession(ended, ended.completedAt ?? 0, 10_000 + STALE_MS * 3, JA)
+  expect(read.status).toBe('STOPPED')
+  expect(canTidy(read)).toBe(true)
+
+  // 途中だった作業と承認待ちは、プロセスと一緒に終わる
+  const working = apply(run([{ kind: 'prompt', text: 'x' }, { kind: 'waiting', waitingFor: 'permission prompt' }]), { kind: 'end' }, 10_000, JA)
+  expect(toSession(working, 0, 10_000, JA).status).toBe('STOPPED')
+  // 質問は残すが、返事の候補は出さない
+  const asking = run([
+    { kind: 'prompt', text: 'x' },
+    { kind: 'suggest', ask: '進めますか?', replies: ['進める'] },
+    { kind: 'complete', reason: 'answer', text: '案です。' },
+    { kind: 'end' },
+  ])
+  const shown = toSession(asking, 0, 10_000, JA)
+  expect(shown.status).toBe('WAITING_INPUT')
+  expect(shown.question).toBe('進めますか?')
+  expect(shown.replies).toEqual([])
+
+  // 会話が別の ID に移るときと、mod が外されるときは、記録を残さない
+  expect(['other', 'prompt_input_exit', 'logout'].map(keepsRecord)).toEqual([true, true, true])
+  expect(['clear', 'resume', 'unload'].map(keepsRecord)).toEqual([false, false, false])
 })
 
 test('生存の印は状態を変えない。長い文は切り詰める', async () => {
