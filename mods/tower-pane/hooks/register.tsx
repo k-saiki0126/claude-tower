@@ -585,23 +585,28 @@ export const register: Register = (on, options) => {
             </Box>
             {/* 切り替えのアイコンが右端にそろうよう、片付けるアイコンはその左に置く */}
             {canTidy(s) && (
-              <Button key={`tidy:${s.id}`} plain label={w.tidy} onPress={() => tidy($, s)}>
-                {Svg !== null ? <Svg source={TIDY_ICON} alt={w.tidy} width={20} height={20} /> : '⊟'}
-              </Button>
+              // 作業中の長い 1 行に押されても、アイコンは縮めない
+              <Box flexShrink={0}>
+                <Button key={`tidy:${s.id}`} plain label={w.tidy} onPress={() => tidy($, s)}>
+                  {Svg !== null ? <Svg source={TIDY_ICON} alt={w.tidy} width={20} height={20} /> : '⊟'}
+                </Button>
+              </Box>
             )}
             {s.openId !== null && openerFor(platform, '') !== null && (
-              <Button
-                key={`open:${s.id}`}
-                plain
-                label={w.switchSession}
-                onPress={async () => {
-                  // Claude Desktop がそのセッションを開くリンクを、OS の既定の開き方で開く
-                  const command = openerFor(platform, sessionLink(s.openId ?? ''))
-                  if (command !== null) await $.process.run(command)
-                }}
-              >
-                {Svg !== null ? <Svg source={SESSION_SWITCH_ICON} alt={w.switchSession} width={20} height={20} /> : '↗'}
-              </Button>
+              <Box flexShrink={0}>
+                <Button
+                  key={`open:${s.id}`}
+                  plain
+                  label={w.switchSession}
+                  onPress={async () => {
+                    // Claude Desktop がそのセッションを開くリンクを、OS の既定の開き方で開く
+                    const command = openerFor(platform, sessionLink(s.openId ?? ''))
+                    if (command !== null) await $.process.run(command)
+                  }}
+                >
+                  {Svg !== null ? <Svg source={SESSION_SWITCH_ICON} alt={w.switchSession} width={20} height={20} /> : '↗'}
+                </Button>
+              </Box>
             )}
           </Box>
           {/* 開いた中身は、見出しより少し内側に寄せて、どのセッションのものか分かるようにする */}
