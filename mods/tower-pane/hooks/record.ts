@@ -221,6 +221,20 @@ export const needsAttention = (s: Pick<TowerSession, 'status'>): boolean =>
 export const isUnreadDone = (s: Pick<TowerSession, 'status' | 'isUnread'>): boolean =>
   s.status === 'COMPLETED' && s.isUnread
 
+/**
+ * 確認済みとして扱う時刻。自分のセッションの応答は、この会話に出ているので、いつも確認済み。
+ * ほかのセッションは「確認済みにする」を押した時刻(押していなければ 0)
+ */
+export const readAtFor = (id: string, self: string | null, marked: unknown, now: number): number =>
+  id === self ? now : typeof marked === 'number' ? marked : 0
+
+/** 一覧から片付けられるか。用が残っていないもの(待機中・切断)だけ。未読や要対応は、読まずに隠せないようにする */
+export const canTidy = (s: Pick<TowerSession, 'status'>): boolean => s.status === 'IDLE' || s.status === 'DISCONNECTED'
+
+/** 片付けたままか。tidiedAt は片付けた時刻。そのあとに動き(指示、応答、要対応)があれば、また出す */
+export const isTidied = (s: Pick<TowerSession, 'status' | 'since'>, tidiedAt: unknown): boolean =>
+  canTidy(s) && typeof tidiedAt === 'number' && tidiedAt >= s.since
+
 /** 待たせている時間を「12 分」「1 時間 5 分」の形にする。1 分未満は出さない */
 export function waitedFor(ms: number, w: Words): string | null {
   const minutes = Math.floor(ms / 60_000)
@@ -276,15 +290,16 @@ export function toolDetail(input: Record<string, unknown>): string | null {
   return null
 }
 
-/** パネルに出す形にする。readAt は「確認済みにする」を押した時刻 */
+/** パネルに出す形にする。readAt は確認済みとして扱う時刻(readAtFor) */
 export function toSession(r: SessionRecord, readAt: number, now: number, w: Words): TowerSession {
   const isStale = now - r.seenAt > STALE_MS
   const isUnread = r.completedAt !== null && r.completedAt > readAt
-  // 質問で終わった応答を読んだうえで答えないと決めたものは、完了として扱う
-  const isSettled = r.status === 'WAITING_INPUT' && r.isInferred && !isUnread
-  const rested = isSettled ? 'COMPLETED' : r.status
+  // 質問で終わった応答を読んだうえで答えないと決めたものは、終わった応答として扱う
+  const isDone = r.status === 'COMPLETED' || (r.status === 'WAITING_INPUT' && r.isInferred && !isUnread)
   // 応答は終わったが、裏のエージェントがまだ動いている。終わったものとして扱うと、裏の作業とぶつかる
-  const isBackground = !isStale && rested === 'COMPLETED' && r.isBusy === true
+  const isBackground = !isStale && isDone && r.isBusy === true
+  // 「応答完了」は、読む応答があるという知らせ。読んだあとは、次の指示を待っているだけ
+  const rested = isDone && !isUnread ? 'IDLE' : r.status
   const status = isStale ? 'DISCONNECTED' : isBackground ? 'RUNNING' : rested
   const hasQuestion = status === 'WAITING_INPUT'
   // 古い版の mod が書いた記録には、since と tool が無い

@@ -61,6 +61,10 @@ export type Words = {
   markAllRead: string
   markedRead: string
   notMarkedRead: string
+  /** 片付けるアイコンの読み上げ用の名前 */
+  tidy: string
+  tidied: (label: string) => string
+  notTidied: string
   send: string
   answerHere: string
   instructHere: string
@@ -164,6 +168,9 @@ const JA: Words = {
   markAllRead: 'すべて確認済みにする',
   markedRead: '確認済みにしました',
   notMarkedRead: '確認済みにできませんでした。もう一度押してください',
+  tidy: '一覧から片付ける',
+  tidied: label => `「${label}」を片付けました。動きがあると、また出ます`,
+  notTidied: '片付けられませんでした。もう一度押してください',
   send: '送信',
   answerHere: '回答を入力',
   instructHere: 'このセッションへの指示を入力',
@@ -271,6 +278,9 @@ const EN: Words = {
   markAllRead: 'Mark all as read',
   markedRead: 'Marked as read',
   notMarkedRead: 'Could not mark as read. Press it again',
+  tidy: 'Tidy away',
+  tidied: label => `Tidied "${label}" away. It comes back when something happens`,
+  notTidied: 'Could not tidy it away. Press it again',
   send: 'Send',
   answerHere: 'Type your answer',
   instructHere: 'Type an instruction for this session',

@@ -41,7 +41,12 @@ function engine(on: On, store: Map<string, unknown>, reply: string) {
   const clock = mock.clock(on, { now: 1_000_000 })
   mock.env(on, { CLAUDE_CODE_HOST_SESSION_ID: 'local_me' })
   on('command.register', () => ({ value: { command: 'tower-pane' } }))
-  on('ui.open', () => ({ value: { isPlaced: true } }))
+  const opened: string[] = []
+  on('ui.open', (_, e) => {
+    opened.push(e.id)
+
+    return { value: { isPlaced: true } }
+  })
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.id', () => ({ value: 'me' }))
   on('session.cwd', () => ({ value: 'C:/work/claude-tower' }))
@@ -70,7 +75,7 @@ function engine(on: On, store: Map<string, unknown>, reply: string) {
     return { isDelivered: true as const }
   })
 
-  return { clock, asked, delivered }
+  return { clock, asked, delivered, opened }
 }
 
 test('自分の出来事を共有の保存先に書き、別のセッションの記録と並べてパネルに出す', { options: { language: 'ja' } }, async ($, on) => {
@@ -84,6 +89,15 @@ test('自分の出来事を共有の保存先に書き、別のセッション�
       hostId: 'local_other',
       status: 'WAITING_INPUT',
       question: '方針 A で進めますか?',
+    },
+    'session:done': {
+      ...newRecord('done', 1_000_000),
+      title: '資料の整理',
+      project: 'docs',
+      hostId: 'local_done',
+      status: 'COMPLETED',
+      lastReport: '整理しました。',
+      completedAt: 1_000_000,
     },
   }))
   const { clock, asked, delivered } = engine(
@@ -106,19 +120,37 @@ test('自分の出来事を共有の保存先に書き、別のセッション�
   expect((await ui.find({ type: 'Button', key: 'fold:other' }))?.props.label).toBe('▾ 請求の修正')
   expect((await ui.find({ type: 'Text', text: /方針 A/ }))?.text).toBe('方針 A で進めますか?')
   expect(await ui.find({ type: 'Input', key: 'say:other:0' })).toBeDefined()
-  // 自分のセッションは、起きた出来事のとおりに出る: 応答完了で未確認。送信欄は付かない
-  // 応答完了は要対応ではないので、閉じたまま出る。開くと、確認済みにできる
+  // 自分のセッションの応答は、この会話に出ている。未確認には数えず、待機中と出す。送信欄は付かない
   expect((await ui.find({ type: 'Button', key: 'fold:me' }))?.props.label).toBe('▸ claude-tower')
   await ui.press({ key: 'fold:me' })
-  expect(await ui.find({ type: 'Button', key: 'read:me' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'read:me' })).toBeUndefined()
   expect(await ui.find({ type: 'Input', key: 'say:me:0' })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /^待機中$/ }))?.text).toBe('待機中')
+
+  // ほかのセッションの応答完了は要対応ではないので、閉じたまま出る。開くと、確認済みにできる
+  // 未確認のうちは、片付けられない
+  expect((await ui.find({ type: 'Text', text: /^応答完了\(未確認\)$/ }))?.text).toBe('応答完了(未確認)')
+  expect((await ui.find({ type: 'Button', key: 'fold:done' }))?.props.label).toBe('▸ 資料の整理')
+  expect(await ui.find({ type: 'Button', key: 'tidy:done' })).toBeUndefined()
+  await ui.press({ key: 'fold:done' })
 
   // 確認済みにすると、未読ではなくなる。結果のお知らせは、しばらくすると消える
-  await ui.press({ key: 'read:me' })
-  expect(await ui.find({ type: 'Button', key: 'read:me' })).toBeUndefined()
+  await ui.press({ key: 'read:done' })
+  expect(await ui.find({ type: 'Button', key: 'read:done' })).toBeUndefined()
   expect((await ui.find({ type: 'Text', text: /^確認済みにしました$/ }))?.text).toBe('確認済みにしました')
   await clock.advance(6000)
   expect(await ui.find({ type: 'Text', text: /^確認済みにしました$/ })).toBeUndefined()
+
+  // 読んだあとは片付けられる。一覧から消えるが、記録は残る(セッションは終わっていない)
+  expect((await ui.find({ type: 'Button', key: 'tidy:done' }))?.props.label).toBe('一覧から片付ける')
+  await ui.press({ key: 'tidy:done' })
+  expect(await ui.find({ type: 'Button', key: 'fold:done' })).toBeUndefined()
+  expect(store.has('session:done')).toBe(true)
+  // 片付けたセッションに動きがあると、また出る
+  store.set('session:done', { ...(store.get('session:done') as SessionRecord), status: 'RUNNING', since: 1_020_000, seenAt: 1_020_000 })
+  await clock.advance(3000)
+  expect(await ui.find({ type: 'Button', key: 'fold:done' })).toBeDefined()
+  expect(await ui.find({ type: 'Button', key: 'tidy:done' })).toBeUndefined()
 
   // 「まとめて頼む」: 案を作るだけで、確認するまで送らない
   await ui.input({ key: 'say:tower:0', text: '請求の修正に、方針 A で進めるよう伝えて' })
@@ -150,6 +182,18 @@ test('自分の出来事を共有の保存先に書き、別のセッション�
   await band.press({ key: 'band:close' })
   expect(await band.find({ type: 'Text', text: /^要対応/ })).toBeUndefined()
   await band.unmount()
+})
+
+test('会話の行の右クリックに「Tower を開く」が出て、選ぶとパネルが開く', { options: { language: 'ja' } }, async ($, on) => {
+  const { opened } = engine(on, new Map(), '')
+  await $.session.start({ cwd: 'C:/work/claude-tower', surface: 'desktop', isInteractive: true })
+  const before = opened.length
+
+  const menu = await $.ui.mount({ plugin: 'tower-pane', surface: 'desktop', component: 'ContextMenu', props: {} })
+  expect((await menu.find({ type: 'Button', key: 'menu:open' }))?.props.label).toBe('Tower を開く')
+  await menu.press({ key: 'menu:open' })
+  expect(opened.slice(before)).toEqual(['tower'])
+  await menu.unmount()
 })
 
 const JAPANESE = /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/
@@ -215,7 +259,7 @@ test('language が en なら、パネルも帯も、送る文の前置きも、�
   expect(shown).toContain('This session')
   expect(shown).toContain('The response ended with an error (no details available)')
   const buttons = await labels()
-  for (const label of ['▾ (no name)', 'Switch to session', 'Show more', 'Mark as read', 'Mark all as read']) expect(buttons).toContain(label)
+  for (const label of ['▾ (no name)', 'Switch to session', 'Tidy away', 'Show more', 'Mark as read', 'Mark all as read']) expect(buttons).toContain(label)
   expect(JSON.stringify(await ui.drawn())).not.toMatch(JAPANESE)
 
   await ui.press({ key: 'read:done-1' })

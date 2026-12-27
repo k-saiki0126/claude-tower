@@ -14,9 +14,12 @@ import {
   FORGET_MS,
   apply,
   bandText,
+  canTidy,
   inOrder,
+  isTidied,
   isUnreadDone,
   isRecord,
+  readAtFor,
   needsAttention,
   openerFor,
   bandKey,
@@ -42,6 +45,12 @@ const SESSION_SWITCH_ICON =
   '<path d="M6 16H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2"/>' +
   '<rect x="6" y="7" width="16" height="14" rx="2.5"/>' +
   '<path d="M10 14h8"/><path d="m15 11 3 3-3 3"/></svg>'
+// 片付けるアイコン: ふたの付いた箱。色は切り替えのアイコンと同じ
+const TIDY_ICON =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8c8c8c" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
+  '<rect x="2" y="3" width="20" height="5" rx="1.5"/>' +
+  '<path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/>' +
+  '<path d="M10 12.5h4"/></svg>'
 const POLL_MS = 3000
 
 const view = atom({ plugin: 'tower-pane', key: 'view' } as const, { kind: 'loading' } as TowerView, {
@@ -101,22 +110,28 @@ async function tell($: Engine, line: string): Promise<void> {
 // 「確認済みにした時刻」はパネルが書く。書き手が違うので鍵を分けている
 const SESSION = 'session:'
 const READ = 'read:'
+const TIDY = 'tidy:'
 
-/** 全セッションの記録を読む。長く音沙汰の無い記録は、読んだついでに消す */
-async function records($: Engine, now: number): Promise<{ record: SessionRecord; readAt: number }[]> {
-  const found: { record: SessionRecord; readAt: number }[] = []
+/** セッションの記録と、パネルがそのセッションについて書いた控えを消す */
+async function forget($: Engine, id: string): Promise<void> {
+  for (const prefix of [SESSION, READ, TIDY]) await $.store.delete(prefix + id)
+}
+
+/** 一覧に出すセッションを読む。長く音沙汰の無い記録は、読んだついでに消す。片付けたものは出さない */
+async function sessionsNow($: Engine, now: number): Promise<TowerSession[]> {
+  const found: TowerSession[] = []
   for (const key of await $.store.keys()) {
     if (!key.startsWith(SESSION)) continue
     const record = await $.store.get(key)
     // 形の違う記録は、別の版の mod が書いたもの。消さずに読み飛ばす
     if (!isRecord(record)) continue
     if (now - record.seenAt > FORGET_MS) {
-      await $.store.delete(key)
-      await $.store.delete(READ + record.id)
+      await forget($, record.id)
       continue
     }
-    const readAt = await $.store.get(READ + record.id)
-    found.push({ record, readAt: typeof readAt === 'number' ? readAt : 0 })
+    const readAt = readAtFor(record.id, mine?.id ?? null, await $.store.get(READ + record.id), now)
+    const session = toSession(record, readAt, now, w)
+    if (!isTidied(session, await $.store.get(TIDY + record.id))) found.push(session)
   }
 
   return found
@@ -126,7 +141,7 @@ async function refresh($: Engine): Promise<void> {
   let fresh: TowerView
   try {
     const now = await $.clock.now()
-    const sessions = inOrder((await records($, now)).map(f => toSession(f.record, f.readAt, now, w)))
+    const sessions = inOrder(await sessionsNow($, now))
     fresh = { kind: 'ok', sessions }
   } catch {
     // 保存先が読めなかった回は、前の表示のままにする
@@ -230,6 +245,18 @@ async function markRead($: Engine, sessions: TowerSession[]): Promise<void> {
     for (const s of sessions) await $.store.set(READ + s.id, now)
   } catch {
     line = w.notMarkedRead
+  }
+  await tell($, line)
+  await refresh($)
+}
+
+/** 一覧から片付ける。セッションは終わらせない。動きがあれば、また出る */
+async function tidy($: Engine, s: TowerSession): Promise<void> {
+  let line = w.tidied(s.label)
+  try {
+    await $.store.set(TIDY + s.id, await $.clock.now())
+  } catch {
+    line = w.notTidied
   }
   await tell($, line)
   await refresh($)
@@ -400,8 +427,7 @@ export const register: Register = (on, options) => {
     mine = null
     if (id !== undefined) {
       try {
-        await $.store.delete(SESSION + id)
-        await $.store.delete(READ + id)
+        await forget($, id)
       } catch {
         // 消せなかった記録は、生存の印が古くなれば一覧から消える
       }
@@ -443,6 +469,13 @@ export const register: Register = (on, options) => {
         <Button key="band:close" plain dimColor label={w.close} onPress={() => update($, dismissed, () => key)} />
       </Box>
     )
+  })
+
+  // 会話の行の右クリック: 閉じたパネルを出し直す入口。Claude Desktop のパネルの一覧には mod の項目を足せない
+  on('ui.render', { component: 'ContextMenu' }, ($, e) => {
+    const { Button } = $.ui.resolve(e)
+
+    return <Button key="menu:open" label={w.openTower} onPress={() => $.ui.open({ id: PANE, title: TITLE })} />
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
@@ -542,6 +575,12 @@ export const register: Register = (on, options) => {
                 </Box>
               </Button>
             </Box>
+            {/* 切り替えのアイコンが右端にそろうよう、片付けるアイコンはその左に置く */}
+            {canTidy(s) && (
+              <Button key={`tidy:${s.id}`} plain label={w.tidy} onPress={() => tidy($, s)}>
+                {Svg !== null ? <Svg source={TIDY_ICON} alt={w.tidy} width={20} height={20} /> : '⊟'}
+              </Button>
+            )}
             {s.hostId !== null && openerFor(platform, '') !== null && (
               <Button
                 key={`open:${s.id}`}

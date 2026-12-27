@@ -5,8 +5,11 @@ import {
   apply,
   attachedNote,
   bandText,
+  canTidy,
   inOrder,
+  isTidied,
   isUnreadDone,
+  readAtFor,
   needsAttention,
   bandKey,
   openerFor,
@@ -39,8 +42,46 @@ test('指示から応答完了まで: 作業中になり、応答が終わると
   const shown = toSession(done, 0, done.seenAt, JA)
   expect(shown.status).toBe('COMPLETED')
   expect(shown.isUnread).toBe(true)
-  // 確認済みにしたあとは未読ではない
-  expect(toSession(done, done.seenAt, done.seenAt, JA).isUnread).toBe(false)
+  // 確認済みにしたあとは未読ではない。読む応答はもう無いので、待機中と出す
+  const read = toSession(done, done.seenAt, done.seenAt, JA)
+  expect(read.isUnread).toBe(false)
+  expect(read.status).toBe('IDLE')
+  expect(read.lastReport).toBe('完了しました。')
+})
+
+test('自分のセッションの応答は、いつも確認済み。ほかのセッションは、確認済みにした時刻から', async () => {
+  const done = run([{ kind: 'prompt', text: 'x' }, { kind: 'complete', reason: 'answer', text: '済み。' }, { kind: 'idle' }])
+  const now = done.seenAt + 1000
+  expect(toSession(done, readAtFor('s1', 's1', undefined, now), now, JA).status).toBe('IDLE')
+  expect(toSession(done, readAtFor('s1', 'other', undefined, now), now, JA).status).toBe('COMPLETED')
+  expect(readAtFor('s1', null, 500, now)).toBe(500)
+  // 保存先に数でないものが入っていたら、未確認として扱う
+  expect(readAtFor('s1', null, 'x', now)).toBe(0)
+})
+
+test('片付けられるのは待機中と切断だけ。片付けたあとに動きがあると、また出る', async () => {
+  const done = run([{ kind: 'prompt', text: 'x' }, { kind: 'complete', reason: 'answer', text: '済み。' }, { kind: 'idle' }])
+  const at = done.seenAt
+  const unread = toSession(done, 0, at, JA)
+  const read = toSession(done, at, at, JA)
+  expect(canTidy(unread)).toBe(false)
+  expect(canTidy(read)).toBe(true)
+  expect(canTidy(toSession(done, 0, at + STALE_MS + 1, JA))).toBe(true)
+  for (const status of ['RUNNING', 'WAITING_APPROVAL', 'WAITING_INPUT', 'ERROR']) expect(canTidy({ status })).toBe(false)
+
+  expect(isTidied(read, undefined)).toBe(false)
+  expect(isTidied(read, at + 5000)).toBe(true)
+  // 未読のうちは、片付けた印が残っていても隠さない
+  expect(isTidied(unread, at + 5000)).toBe(false)
+
+  // 次の指示で作業中になれば出る。その応答を読んで待機中に戻っても、前の片付けは効かない
+  const working = apply(done, { kind: 'prompt', text: '次' }, at + 10_000, JA)
+  expect(isTidied(toSession(working, at, at + 10_000, JA), at + 5000)).toBe(false)
+  const again = apply(apply(working, { kind: 'complete', reason: 'answer', text: '済み。' }, at + 20_000, JA), { kind: 'idle' }, at + 21_000, JA)
+  const readAgain = toSession(again, at + 30_000, at + 30_000, JA)
+  expect(readAgain.status).toBe('IDLE')
+  expect(isTidied(readAgain, at + 5000)).toBe(false)
+  expect(isTidied(readAgain, at + 40_000)).toBe(true)
 })
 
 test('許可の確認は承認待ち、入力待ちは回答待ち。再開すると作業中に戻り、質問は消える', async () => {
@@ -61,7 +102,7 @@ test('許可の確認は承認待ち、入力待ちは回答待ち。再開す�
   expect(resumed.question).toBe(null)
 })
 
-test('質問で終わった応答は回答待ち(推定)。読んで答えないと決めたら完了として出す', async () => {
+test('質問で終わった応答は回答待ち(推定)。読んで答えないと決めたら待機中として出す', async () => {
   const r = run([
     { kind: 'prompt', text: 'x' },
     { kind: 'complete', reason: 'answer', text: '2 案あります。\n\nどちらで進めますか?' },
@@ -74,7 +115,7 @@ test('質問で終わった応答は回答待ち(推定)。読んで答えない
   expect(unread.status).toBe('WAITING_INPUT')
   expect(unread.question).toBe('どちらで進めますか?')
   const read = toSession(r, r.seenAt, r.seenAt, JA)
-  expect(read.status).toBe('COMPLETED')
+  expect(read.status).toBe('IDLE')
   expect(read.question).toBe(null)
 })
 
@@ -123,6 +164,8 @@ test('応答が終わっても裏のエージェントが動いているあい�
   expect(during.lastReport).toBe('任せました。')
   expect(isUnreadDone(during)).toBe(false)
   expect(toSession(answered, 0, answered.seenAt, EN).activity).toBe('Working in the background')
+  // 応答を読んだあとも、裏で動いているあいだは作業中
+  expect(toSession(answered, answered.seenAt, answered.seenAt, JA).status).toBe('RUNNING')
 
   const rested = run([{ kind: 'idle' }], answered)
   const after = toSession(rested, 0, rested.seenAt, JA)

@@ -61,7 +61,7 @@ export type SessionRecord = {
   /** ターンの終わりに出す「次の一手」の質問と返事の候補。応答が終わるまでは出さない */
   suggestion: { ask: string; replies: string[] } | null
   error: string | null
-  /** 応答が終わった時刻。確認済みにした時刻より新しければ未読 */
+  /** 応答が終わった時刻。確認済みにした時刻より新しければ未読(自分のセッションは、いつも確認済み) */
   completedAt: number | null
   /** いまの状態になった時刻 */
   since: number
