@@ -1,11 +1,20 @@
 {
   "name": "tower-pane",
-  "version": "0.4.0",
-  "description": "開いている全セッションの状況を Claude のパネルに並べ、そこから各セッションに指示を送る",
+  "version": "0.5.0",
+  "description": "See every open Claude Code session in one panel, and send instructions to each of them from there",
   "author": {
     "name": "k-saiki"
   },
   "license": "MIT",
   "repository": "https://github.com/k-saiki0126/claude-tower",
-  "types": "./types/index.d.ts"
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "language": {
+      "type": "string",
+      "title": "Claude Tower language",
+      "description": "Language of the panel. auto: Japanese when the system locale is Japanese, otherwise English",
+      "options": ["auto", "ja", "en"],
+      "default": "auto"
+    }
+  }
 }

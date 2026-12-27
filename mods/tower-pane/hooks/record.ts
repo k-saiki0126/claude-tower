@@ -4,6 +4,7 @@
 // 状態を変える判断はここに集める。register.tsx は出来事を渡して、結果を保存するだけにする
 
 import type { SessionEvent, SessionRecord, TowerSession } from '../types'
+import type { Words } from './words'
 
 /** 生存の印がこれより古いセッションは、切断として出す */
 export const STALE_MS = 5 * 60_000
@@ -50,6 +51,7 @@ export function newRecord(id: string, at: number): SessionRecord {
     status: 'IDLE',
     isInferred: false,
     isTurnOpen: false,
+    isBusy: false,
     lastPrompt: null,
     lastReport: null,
     question: null,
@@ -63,15 +65,15 @@ export function newRecord(id: string, at: number): SessionRecord {
 }
 
 /** 出来事を 1 つ適用した、新しい記録を返す */
-export function apply(r: SessionRecord, ev: SessionEvent, at: number): SessionRecord {
-  const after = step(r, ev, at)
+export function apply(r: SessionRecord, ev: SessionEvent, at: number, w: Words): SessionRecord {
+  const after = step(r, ev, at, w)
   // 待たせている時間は、状態が変わった時から数える。応答が終わるたびに数え直す
   const isNew = after.status !== r.status || after.completedAt !== r.completedAt
 
   return isNew ? { ...after, since: at } : after
 }
 
-function step(r: SessionRecord, ev: SessionEvent, at: number): SessionRecord {
+function step(r: SessionRecord, ev: SessionEvent, at: number, w: Words): SessionRecord {
   const next: SessionRecord = { ...r, seenAt: at }
   switch (ev.kind) {
     case 'prompt':
@@ -80,8 +82,9 @@ function step(r: SessionRecord, ev: SessionEvent, at: number): SessionRecord {
         status: 'RUNNING',
         isInferred: false,
         isTurnOpen: true,
+        isBusy: true,
         // 貼られた画像などは中身を持たず、貼ったことだけを添える。文も添付も無ければ出さない
-        lastPrompt: promptLine(ev.text, ev.attached ?? []),
+        lastPrompt: promptLine(ev.text, ev.attached ?? [], w),
         // 前の応答は、新しい指示への返事ではない。並べて出すと取り違えるので消す
         lastReport: null,
         question: null,
@@ -92,10 +95,16 @@ function step(r: SessionRecord, ev: SessionEvent, at: number): SessionRecord {
     case 'busy':
       // 待ちからの再開や、指示なしで始まった作業。終わったターンの質問と候補はもう古い
       return r.status === 'RUNNING'
+        ? { ...next, isBusy: true }
+        : { ...next, status: 'RUNNING', isInferred: false, isTurnOpen: true, isBusy: true, question: null, suggestion: null }
+    case 'tool': {
+      const name = toolName(ev.name)
+
+      // 裏方の道具は記録しない。その前に呼んだツールを残す
+      return name === null
         ? next
-        : { ...next, status: 'RUNNING', isInferred: false, isTurnOpen: true, question: null, suggestion: null }
-    case 'tool':
-      return { ...next, tool: { name: cut(ev.name, 80), detail: ev.detail === null ? null : cut(ev.detail, 200) } }
+        : { ...next, tool: { name: cut(name, 80), detail: ev.detail === null ? null : cut(ev.detail, 200) } }
+    }
     case 'waiting':
       return { ...next, status: WAITING[ev.waitingFor] ?? 'WAITING_INPUT', isInferred: false }
     case 'ask':
@@ -111,7 +120,7 @@ function step(r: SessionRecord, ev: SessionEvent, at: number): SessionRecord {
         return {
           ...closed,
           status: 'ERROR',
-          error: ev.text.trim() === '' ? '応答がエラーで終了しました(詳細は取得できません)' : cut(ev.text, 600),
+          error: ev.text.trim() === '' ? w.defaultError : cut(ev.text, 600),
           completedAt: at,
         }
       }
@@ -128,10 +137,27 @@ function step(r: SessionRecord, ev: SessionEvent, at: number): SessionRecord {
     }
     case 'idle':
       // 応答の完了を経ずに手が空いた(止められた、裏の作業だけが終わった)ときだけ待機に戻す
-      return r.isTurnOpen ? { ...next, status: 'IDLE', isTurnOpen: false, question: null, tool: null } : next
+      // 応答が終わったあとも動いていた裏のエージェントは、ここで止まった
+      return r.isTurnOpen
+        ? { ...next, status: 'IDLE', isTurnOpen: false, isBusy: false, question: null, tool: null }
+        : { ...next, isBusy: false }
     case 'beat':
       return next
   }
+}
+
+/** タスク一覧や「次の一手」の箱を更新するだけの、Claude Desktop の裏方の道具 */
+const HOUSEKEEPING = 'mcp__ccd_turn__'
+
+/** 画面に出すツール名。MCP のツール(mcp__サーバ__ツール)は「ツール (サーバ)」にする。裏方の道具は null */
+export function toolName(name: string): string | null {
+  if (name.startsWith(HOUSEKEEPING)) return null
+  const mcp = /^mcp__(.+?)__(.+)$/u.exec(name)
+  if (mcp === null) return name
+  const [, server = '', tool = ''] = mcp
+
+  // 名前の付いていないサーバは ID で届く。出しても読めないので、ツール名だけにする
+  return /^[0-9a-f]{8}-[0-9a-f-]{27}$/u.test(server) ? tool : `${tool} (${server})`
 }
 
 /** 保存先から読んだ値が、この版の記録の形をしているか */
@@ -149,25 +175,22 @@ export function isRecord(v: unknown): v is SessionRecord {
   )
 }
 
-/** 貼られたものの数え方 */
-const ATTACHED: Record<string, [string, string]> = { image: ['画像', '枚'], audio: ['音声', '件'], document: ['ファイル', '件'] }
-
 /** 指示に貼られたものを「(画像 2 枚、ファイル 1 件)」と書く。無ければ null */
-export function attachedNote(types: readonly string[]): string | null {
-  const parts = Object.entries(ATTACHED).flatMap(([type, [name, unit]]) => {
+export function attachedNote(types: readonly string[], w: Words): string | null {
+  const parts = Object.entries(w.attached).flatMap(([type, counted]) => {
     const n = types.filter(t => t === type).length
 
-    return n === 0 ? [] : [`${name} ${n} ${unit}`]
+    return n === 0 ? [] : [counted(n)]
   })
-  const rest = types.filter(t => !(t in ATTACHED)).length
-  if (rest > 0) parts.push(`添付 ${rest} 件`)
+  const rest = types.filter(t => !(t in w.attached)).length
+  if (rest > 0) parts.push(w.attachedOther(rest))
 
-  return parts.length === 0 ? null : `(${parts.join('、')})`
+  return parts.length === 0 ? null : w.attachedNote(parts)
 }
 
 /** 最後の指示として出す文。文と、貼ったものの印 */
-function promptLine(text: string, attached: readonly string[]): string | null {
-  const lines = [text.trim() === '' ? null : cut(text.trim(), 2000), attachedNote(attached)].filter(v => v !== null)
+function promptLine(text: string, attached: readonly string[], w: Words): string | null {
+  const lines = [text.trim() === '' ? null : cut(text.trim(), 2000), attachedNote(attached, w)].filter(v => v !== null)
 
   return lines.length === 0 ? null : lines.join('\n')
 }
@@ -199,13 +222,10 @@ export const isUnreadDone = (s: Pick<TowerSession, 'status' | 'isUnread'>): bool
   s.status === 'COMPLETED' && s.isUnread
 
 /** 待たせている時間を「12 分」「1 時間 5 分」の形にする。1 分未満は出さない */
-export function waitedFor(ms: number): string | null {
+export function waitedFor(ms: number, w: Words): string | null {
   const minutes = Math.floor(ms / 60_000)
-  if (minutes < 1) return null
-  if (minutes < 60) return `${minutes} 分`
-  const rest = minutes % 60
 
-  return rest === 0 ? `${Math.floor(minutes / 60)} 時間` : `${Math.floor(minutes / 60)} 時間 ${rest} 分`
+  return minutes < 1 ? null : w.waited(minutes)
 }
 
 /** 並び順: 要対応を先に、長く待たせている順。次に未確認の応答完了、最後にそれ以外。どちらも動きの新しい順 */
@@ -218,14 +238,14 @@ export function inOrder(sessions: TowerSession[]): TowerSession[] {
 }
 
 /** 入力欄の上の帯に出す 1 行。ほかのセッションに要対応が無ければ null */
-export function bandText(sessions: TowerSession[], self: string | null, labels: Record<string, string>): string | null {
+export function bandText(sessions: TowerSession[], self: string | null, w: Words): string | null {
   const urgent = inOrder(sessions).filter(s => needsAttention(s) && s.id !== self)
   if (urgent.length === 0) return null
   const names = urgent
     .slice(0, 3)
-    .map(s => `${cut(s.label, 20)}(${[labels[s.status] ?? s.status, s.waited].filter(Boolean).join('・')})`)
+    .map(s => w.bandItem(cut(s.label, 20), [w.status[s.status], s.waited].filter(Boolean).join(w.dot)))
 
-  return `要対応 ${urgent.length} 件: ${names.join('、')}${urgent.length > 3 ? ' ほか' : ''}`
+  return w.band(urgent.length, names, urgent.length > 3)
 }
 
 /** リンクを、その OS の既定のアプリで開くコマンド。開き方の分からない OS では null(切り替えのボタンを出さない) */
@@ -257,12 +277,15 @@ export function toolDetail(input: Record<string, unknown>): string | null {
 }
 
 /** パネルに出す形にする。readAt は「確認済みにする」を押した時刻 */
-export function toSession(r: SessionRecord, readAt: number, now: number): TowerSession {
+export function toSession(r: SessionRecord, readAt: number, now: number, w: Words): TowerSession {
   const isStale = now - r.seenAt > STALE_MS
   const isUnread = r.completedAt !== null && r.completedAt > readAt
   // 質問で終わった応答を読んだうえで答えないと決めたものは、完了として扱う
   const isSettled = r.status === 'WAITING_INPUT' && r.isInferred && !isUnread
-  const status = isStale ? 'DISCONNECTED' : isSettled ? 'COMPLETED' : r.status
+  const rested = isSettled ? 'COMPLETED' : r.status
+  // 応答は終わったが、裏のエージェントがまだ動いている。終わったものとして扱うと、裏の作業とぶつかる
+  const isBackground = !isStale && rested === 'COMPLETED' && r.isBusy === true
+  const status = isStale ? 'DISCONNECTED' : isBackground ? 'RUNNING' : rested
   const hasQuestion = status === 'WAITING_INPUT'
   // 古い版の mod が書いた記録には、since と tool が無い
   const since = r.since ?? r.completedAt ?? r.seenAt
@@ -273,14 +296,14 @@ export function toSession(r: SessionRecord, readAt: number, now: number): TowerS
   return {
     id: r.id,
     hostId: isStale ? null : r.hostId,
-    label: r.title ?? (r.project !== '' ? r.project : '(名前なし)'),
+    label: r.title ?? (r.project !== '' ? r.project : w.noName),
     place: r.project,
     status,
     isInferred: r.isInferred && hasQuestion,
     isUnread: shown.isUnread,
     since,
-    waited: needsAttention(shown) || isUnreadDone(shown) ? waitedFor(now - since) : null,
-    activity: status === 'RUNNING' ? called : null,
+    waited: needsAttention(shown) || isUnreadDone(shown) ? waitedFor(now - since, w) : null,
+    activity: isBackground ? w.background : status === 'RUNNING' ? called : null,
     lastPrompt: r.lastPrompt,
     lastReport: r.lastReport,
     question: hasQuestion ? r.question : null,

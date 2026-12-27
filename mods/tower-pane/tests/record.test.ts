@@ -3,6 +3,7 @@ import { expect, test } from 'claude-code/testing'
 import {
   STALE_MS,
   apply,
+  attachedNote,
   bandText,
   inOrder,
   isUnreadDone,
@@ -17,10 +18,14 @@ import {
   trailingQuestion,
   waitedFor,
 } from '../hooks/record'
+import { wordsFor } from '../hooks/words'
 import type { SessionEvent, SessionRecord } from '../types'
 
+const JA = wordsFor('ja')
+const EN = wordsFor('en')
+
 const run = (events: SessionEvent[], from: SessionRecord = newRecord('s1', 0)): SessionRecord =>
-  events.reduce((r, ev, i) => apply(r, ev, (i + 1) * 1000), from)
+  events.reduce((r, ev, i) => apply(r, ev, (i + 1) * 1000, JA), from)
 
 test('指示から応答完了まで: 作業中になり、応答が終わると完了で未読になる', async () => {
   const working = run([{ kind: 'busy' }, { kind: 'prompt', text: '進めて' }])
@@ -31,11 +36,11 @@ test('指示から応答完了まで: 作業中になり、応答が終わると
   expect(done.status).toBe('COMPLETED')
   expect(done.lastReport).toBe('完了しました。')
 
-  const shown = toSession(done, 0, done.seenAt)
+  const shown = toSession(done, 0, done.seenAt, JA)
   expect(shown.status).toBe('COMPLETED')
   expect(shown.isUnread).toBe(true)
   // 確認済みにしたあとは未読ではない
-  expect(toSession(done, done.seenAt, done.seenAt).isUnread).toBe(false)
+  expect(toSession(done, done.seenAt, done.seenAt, JA).isUnread).toBe(false)
 })
 
 test('許可の確認は承認待ち、入力待ちは回答待ち。再開すると作業中に戻り、質問は消える', async () => {
@@ -48,8 +53,8 @@ test('許可の確認は承認待ち、入力待ちは回答待ち。再開す�
     { kind: 'waiting', waitingFor: 'input needed' },
   ])
   expect(asking.status).toBe('WAITING_INPUT')
-  expect(toSession(asking, 0, asking.seenAt).question).toBe('どちらにしますか?')
-  expect(toSession(asking, 0, asking.seenAt).isInferred).toBe(false)
+  expect(toSession(asking, 0, asking.seenAt, JA).question).toBe('どちらにしますか?')
+  expect(toSession(asking, 0, asking.seenAt, JA).isInferred).toBe(false)
 
   const resumed = run([{ kind: 'busy' }], asking)
   expect(resumed.status).toBe('RUNNING')
@@ -65,10 +70,10 @@ test('質問で終わった応答は回答待ち(推定)。読んで答えない
   expect(r.status).toBe('WAITING_INPUT')
   expect(r.isInferred).toBe(true)
 
-  const unread = toSession(r, 0, r.seenAt)
+  const unread = toSession(r, 0, r.seenAt, JA)
   expect(unread.status).toBe('WAITING_INPUT')
   expect(unread.question).toBe('どちらで進めますか?')
-  const read = toSession(r, r.seenAt, r.seenAt)
+  const read = toSession(r, r.seenAt, r.seenAt, JA)
   expect(read.status).toBe('COMPLETED')
   expect(read.question).toBe(null)
 })
@@ -78,10 +83,10 @@ test('「次の一手」の質問と候補は、応答が終わってから出�
     { kind: 'prompt', text: 'x' },
     { kind: 'suggest', ask: 'コミットしますか?', replies: ['する', 'しない'] },
   ])
-  expect(toSession(during, 0, during.seenAt).replies).toEqual([])
+  expect(toSession(during, 0, during.seenAt, JA).replies).toEqual([])
 
   const ended = run([{ kind: 'complete', reason: 'answer', text: '直しました。' }, { kind: 'idle' }], during)
-  const shown = toSession(ended, 0, ended.seenAt)
+  const shown = toSession(ended, 0, ended.seenAt, JA)
   expect(shown.status).toBe('WAITING_INPUT')
   expect(shown.isInferred).toBe(false)
   expect(shown.question).toBe('コミットしますか?')
@@ -109,20 +114,70 @@ test('応答の完了を経ずに手が空いたら待機に戻す。完了の�
   ).toBe('COMPLETED')
 })
 
+test('応答が終わっても裏のエージェントが動いているあいだは作業中と出し、手が空いたら応答完了にする', async () => {
+  // 応答は終わったが、手が空いた知らせ(idle)はまだ来ていない
+  const answered = run([{ kind: 'busy' }, { kind: 'prompt', text: '進めて' }, { kind: 'complete', reason: 'answer', text: '任せました。' }])
+  const during = toSession(answered, 0, answered.seenAt, JA)
+  expect(during.status).toBe('RUNNING')
+  expect(during.activity).toBe('裏で作業中')
+  expect(during.lastReport).toBe('任せました。')
+  expect(isUnreadDone(during)).toBe(false)
+  expect(toSession(answered, 0, answered.seenAt, EN).activity).toBe('Working in the background')
+
+  const rested = run([{ kind: 'idle' }], answered)
+  const after = toSession(rested, 0, rested.seenAt, JA)
+  expect(after.status).toBe('COMPLETED')
+  expect(isUnreadDone(after)).toBe(true)
+
+  // ユーザーの対応が要る状態は、裏で動いていてもそのまま出す
+  const asking = run([{ kind: 'busy' }, { kind: 'prompt', text: 'x' }, { kind: 'complete', reason: 'answer', text: 'どちらにしますか?' }])
+  expect(toSession(asking, 0, asking.seenAt, JA).status).toBe('WAITING_INPUT')
+  const failed = run([{ kind: 'busy' }, { kind: 'prompt', text: 'x' }, { kind: 'complete', reason: 'error', text: '' }])
+  expect(toSession(failed, 0, failed.seenAt, JA).status).toBe('ERROR')
+
+  // 古い版の mod が書いた記録には印が無い。応答完了のまま出す
+  const { isBusy: _, ...old } = answered
+  expect(toSession(old, 0, answered.seenAt, JA).status).toBe('COMPLETED')
+})
+
+test('裏方の道具は直前のツールに出さず、MCP のツールは読みやすい名前で出す', async () => {
+  const at = (events: SessionEvent[]) => {
+    const r = run([{ kind: 'prompt', text: 'x' }, ...events])
+
+    return toSession(r, 0, r.seenAt, JA).activity
+  }
+  // タスク一覧の更新は、その前のツールを消さない
+  expect(
+    at([
+      { kind: 'tool', name: 'Bash', detail: 'npm test' },
+      { kind: 'tool', name: 'mcp__ccd_turn__update_plan', detail: null },
+    ]),
+  ).toBe('Bash: npm test')
+  expect(at([{ kind: 'tool', name: 'mcp__ccd_turn__update_plan', detail: null }])).toBe(null)
+  expect(at([{ kind: 'tool', name: 'mcp__github__create_issue', detail: null }])).toBe('create_issue (github)')
+  expect(at([{ kind: 'tool', name: 'mcp__plugin_slack_slack__slack_read_channel', detail: 'general' }])).toBe(
+    'slack_read_channel (plugin_slack_slack): general',
+  )
+  // 名前の無いサーバ(ID)は出さない
+  expect(at([{ kind: 'tool', name: 'mcp__86889949-9559-49ea-81c4-05fb66fb273d__search_files', detail: null }])).toBe(
+    'search_files',
+  )
+})
+
 test('生存の印が古いセッションは切断として出し、送信先にしない', async () => {
   const r = { ...run([{ kind: 'prompt', text: 'x' }]), hostId: 'local_1' }
-  const fresh = toSession(r, 0, r.seenAt + STALE_MS)
+  const fresh = toSession(r, 0, r.seenAt + STALE_MS, JA)
   expect(fresh.status).toBe('RUNNING')
   expect(fresh.hostId).toBe('local_1')
 
-  const stale = toSession(r, 0, r.seenAt + STALE_MS + 1)
+  const stale = toSession(r, 0, r.seenAt + STALE_MS + 1, JA)
   expect(stale.status).toBe('DISCONNECTED')
   expect(stale.hostId).toBe(null)
 })
 
 test('生存の印は状態を変えない。長い文は切り詰める', async () => {
   const waiting = run([{ kind: 'prompt', text: 'あ'.repeat(3000) }, { kind: 'waiting', waitingFor: 'input needed' }])
-  const beaten = apply(waiting, { kind: 'beat' }, 99_000)
+  const beaten = apply(waiting, { kind: 'beat' }, 99_000, JA)
   expect(beaten.status).toBe('WAITING_INPUT')
   expect(beaten.seenAt).toBe(99_000)
   expect([...(beaten.lastPrompt ?? '')].length).toBe(2001)
@@ -147,16 +202,16 @@ test('直前に呼んだツールは、作業中と承認待ちのときだけ�
     { kind: 'tool', name: 'Read', detail: 'src/a.ts' },
     { kind: 'tool', name: 'Bash', detail: 'npm test' },
   ])
-  expect(toSession(calling, 0, calling.seenAt).activity).toBe('Bash: npm test')
-  expect(toSession(calling, 0, calling.seenAt).approval).toBeNull()
+  expect(toSession(calling, 0, calling.seenAt, JA).activity).toBe('Bash: npm test')
+  expect(toSession(calling, 0, calling.seenAt, JA).approval).toBeNull()
 
   const blocked = run([{ kind: 'waiting', waitingFor: 'permission prompt' }], calling)
-  expect(toSession(blocked, 0, blocked.seenAt).approval).toBe('Bash: npm test')
-  expect(toSession(blocked, 0, blocked.seenAt).activity).toBeNull()
+  expect(toSession(blocked, 0, blocked.seenAt, JA).approval).toBe('Bash: npm test')
+  expect(toSession(blocked, 0, blocked.seenAt, JA).activity).toBeNull()
 
   // 対象を拾えないツールは、名前だけ
   const bare = run([{ kind: 'tool', name: 'mcp__x__y', detail: null }], calling)
-  expect(toSession(bare, 0, bare.seenAt).activity).toBe('mcp__x__y')
+  expect(toSession(bare, 0, bare.seenAt, JA).activity).toBe('y (x)')
 
   const done = run([{ kind: 'complete', reason: 'answer', text: '通りました。' }], blocked)
   expect(done.tool).toBeNull()
@@ -180,24 +235,24 @@ test('待たせている時間は、状態が変わった時から数え、要�
   ])
   // 待ちになったのは 2 つ目の出来事(2000)。生存の印やツールの記録では数え直さない
   expect(waiting.since).toBe(2000)
-  expect(toSession(waiting, 0, 2000 + 59_000).waited).toBeNull()
-  expect(toSession(waiting, 0, 2000 + 4 * 60_000).waited).toBe('4 分')
-  expect(waitedFor(12 * 60_000)).toBe('12 分')
-  expect(waitedFor(65 * 60_000)).toBe('1 時間 5 分')
-  expect(waitedFor(120 * 60_000)).toBe('2 時間')
+  expect(toSession(waiting, 0, 2000 + 59_000, JA).waited).toBeNull()
+  expect(toSession(waiting, 0, 2000 + 4 * 60_000, JA).waited).toBe('4 分')
+  expect(waitedFor(12 * 60_000, JA)).toBe('12 分')
+  expect(waitedFor(65 * 60_000, JA)).toBe('1 時間 5 分')
+  expect(waitedFor(120 * 60_000, JA)).toBe('2 時間')
 
   // 応答が終わるたびに数え直す
   const first = run([{ kind: 'prompt', text: 'a' }, { kind: 'complete', reason: 'answer', text: '済み。' }])
-  const second = apply(apply(first, { kind: 'prompt', text: 'b' }, 10_000), { kind: 'complete', reason: 'answer', text: '済み。' }, 20_000)
+  const second = apply(apply(first, { kind: 'prompt', text: 'b' }, 10_000, JA), { kind: 'complete', reason: 'answer', text: '済み。' }, 20_000, JA)
   expect(second.since).toBe(second.completedAt)
   expect(second.since > first.since).toBe(true)
 
   // 作業中は、要対応ではないので出さない
   const working = run([{ kind: 'prompt', text: 'c' }])
-  expect(toSession(working, 0, working.seenAt + 30 * 60_000 - 1).waited).toBeNull()
+  expect(toSession(working, 0, working.seenAt + 30 * 60_000 - 1, JA).waited).toBeNull()
   // 古い版の mod が書いた記録(since が無い)でも落ちない
   const legacy = { ...second, since: undefined } as unknown as SessionRecord
-  expect(toSession(legacy, 0, second.seenAt).since).toBe(second.completedAt)
+  expect(toSession(legacy, 0, second.seenAt, JA).since).toBe(second.completedAt)
 })
 
 test('並び順と帯: 要対応を長く待たせている順に並べ、自分のセッションは帯に数えない', () => {
@@ -206,16 +261,18 @@ test('並び順と帯: 要対応を長く待たせている順に並べ、自分
     toSession(
       // 最後に生存の印を付ける(印が古いと切断として出るため)
       apply(
-        events.reduce<SessionRecord>((r, ev, i) => apply(r, ev, startedAt + i), {
+        events.reduce<SessionRecord>((r, ev, i) => apply(r, ev, startedAt + i, JA), {
           ...newRecord(id, startedAt),
           title: id,
           hostId: id,
         }),
         { kind: 'beat' },
         at,
+        JA,
       ),
       0,
       at,
+      JA,
     )
   const sessions = [
     make('working', [{ kind: 'prompt', text: 'x' }], at - 1000),
@@ -225,10 +282,9 @@ test('並び順と帯: 要対応を長く待たせている順に並べ、自分
   ]
   expect(inOrder(sessions).map(s => s.id)).toEqual(['me', 'oldest', 'recent', 'working'])
 
-  const labels = { WAITING_APPROVAL: '承認待ち', WAITING_INPUT: '回答待ち' }
-  expect(bandText(sessions, 'me', labels)).toBe('要対応 2 件: oldest(承認待ち・29 分)、recent(回答待ち・1 分)')
+  expect(bandText(sessions, 'me', JA)).toBe('要対応 2 件: oldest(承認待ち・29 分)、recent(回答待ち・1 分)')
   // 要対応がほかに無ければ、帯は出さない
-  expect(bandText(sessions.filter(s => s.id === 'me' || s.id === 'working'), 'me', labels)).toBeNull()
+  expect(bandText(sessions.filter(s => s.id === 'me' || s.id === 'working'), 'me', JA)).toBeNull()
   // 帯の印は、要対応の顔ぶれで決まる。自分は入らず、顔ぶれが変わると印も変わる
   expect(bandKey(sessions, 'me')).toBe(bandKey([...sessions].reverse(), 'me'))
   expect(bandKey(sessions, 'me')).not.toBe(bandKey(sessions.filter(s => s.id !== 'oldest'), 'me'))
@@ -240,15 +296,17 @@ test('応答完了は要対応に数えない: 要対応のあとに並び、帯
   const make = (id: string, events: SessionEvent[], startedAt: number) =>
     toSession(
       apply(
-        events.reduce<SessionRecord>((r, ev, i) => apply(r, ev, startedAt + i), { ...newRecord(id, startedAt), title: id }),
+        events.reduce<SessionRecord>((r, ev, i) => apply(r, ev, startedAt + i, JA), { ...newRecord(id, startedAt), title: id }),
         { kind: 'beat' },
         at,
+        JA,
       ),
       0,
       at,
+      JA,
     )
   const done = (id: string, startedAt: number) =>
-    make(id, [{ kind: 'prompt', text: 'x' }, { kind: 'complete', reason: 'answer', text: '済み。' }], startedAt)
+    make(id, [{ kind: 'prompt', text: 'x' }, { kind: 'complete', reason: 'answer', text: '済み。' }, { kind: 'idle' }], startedAt)
   const sessions = [
     done('done-old', at - 40 * 60_000),
     make('working', [{ kind: 'prompt', text: 'x' }], at - 1000),
@@ -261,7 +319,7 @@ test('応答完了は要対応に数えない: 要対応のあとに並び、帯
   expect(sessions.filter(isUnreadDone).map(s => s.id)).toEqual(['done-old', 'done-new'])
   // 終わってからの時間は出す
   expect(sessions[0]?.waited).toBe('39 分')
-  expect(bandText(sessions.filter(s => s.id !== 'asking'), null, {})).toBeNull()
+  expect(bandText(sessions.filter(s => s.id !== 'asking'), null, JA)).toBeNull()
 })
 
 test('長い応答は冒頭だけにし、行の途中では切らない。文の無い指示は出さない', () => {
@@ -295,4 +353,32 @@ test('セッションを切り替えるリンクは、OS ごとの開き方で�
   expect(openerFor('linux', 'claude://x')).toEqual(['xdg-open', 'claude://x'])
   expect(openerFor('wsl', 'claude://x')).toBeNull()
   expect(openerFor(undefined, 'claude://x')).toBeNull()
+})
+
+test('英語: 待たせている時間、貼ったものの印、帯、記録に書くエラーの既定文', () => {
+  expect(waitedFor(59_000, EN)).toBeNull()
+  expect(waitedFor(12 * 60_000, EN)).toBe('12 min')
+  expect(waitedFor(65 * 60_000, EN)).toBe('1 h 5 min')
+  expect(waitedFor(120 * 60_000, EN)).toBe('2 h')
+
+  expect(attachedNote([], EN)).toBeNull()
+  expect(attachedNote(['image'], EN)).toBe('(1 image)')
+  expect(attachedNote(['image', 'document', 'image', 'video'], EN)).toBe('(2 images, 1 file, 1 attachment)')
+
+  const failed = apply(newRecord('s1', 0), { kind: 'complete', reason: 'error', text: '' }, 0, EN)
+  expect(failed.error).toBe('The response ended with an error (no details available)')
+
+  const waiting = (id: string, waitingFor: string, at: number) =>
+    toSession({ ...apply(newRecord(id, 0), { kind: 'waiting', waitingFor }, at, EN), title: id, seenAt: 60 * 60_000 }, 0, 60 * 60_000, EN)
+  const sessions = [
+    waiting('billing', 'permission prompt', 31 * 60_000),
+    waiting('docs', 'input needed', 59 * 60_000 + 30_000),
+    waiting('me', 'input needed', 0),
+  ]
+  expect(bandText(sessions, 'me', EN)).toBe('Needs attention (2): billing (Waiting for approval · 29 min), docs (Waiting for answer)')
+  // 名前を出すのは 3 件まで
+  const many = ['a', 'b', 'c', 'd'].map((id, i) => waiting(id, 'input needed', (50 + i) * 60_000))
+  expect(bandText(many, null, EN)).toBe(
+    'Needs attention (4): a (Waiting for answer · 10 min), b (Waiting for answer · 9 min), c (Waiting for answer · 8 min), and more',
+  )
 })

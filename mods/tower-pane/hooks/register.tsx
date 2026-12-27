@@ -9,7 +9,7 @@ import type {
   TowerSession,
   TowerView,
 } from '../types'
-import { MAX_MESSAGE_CHARS, SYSTEM, parseProposal, promptFor } from './order'
+import { MAX_MESSAGE_CHARS, parseProposal, promptFor } from './order'
 import {
   FORGET_MS,
   apply,
@@ -27,6 +27,8 @@ import {
   toolDetail,
   toSession,
 } from './record'
+import { langFor, wordsFor } from './words'
+import type { Words } from './words'
 
 const PANE = 'tower'
 const TITLE = 'Claude Tower'
@@ -59,19 +61,27 @@ const answered = atom({ plugin: 'tower-pane', key: 'answered' } as const, {} as 
 const dismissed = atom({ plugin: 'tower-pane', key: 'dismissed' } as const, '', { shape: 'dismissed-1' })
 const sends = atom({ plugin: 'tower-pane', key: 'sends' } as const, {} as Record<string, number>, { shape: 'sends-1' })
 
-// 状態ごとの表示名と色。Tower 本体の画面と同じ
-const STATUS: Record<string, { label: string; color: string }> = {
-  WAITING_APPROVAL: { label: '承認待ち', color: '#f2943c' },
-  WAITING_INPUT: { label: '回答待ち', color: '#62a3f5' },
-  ERROR: { label: 'エラー', color: '#f0645f' },
-  COMPLETED: { label: '応答完了', color: '#9cbd9f' },
-  RUNNING: { label: '作業中', color: '#58b368' },
-  IDLE: { label: '待機中', color: '#8b9198' },
-  STOPPED: { label: '終了', color: '#8b9198' },
-  DISCONNECTED: { label: '切断', color: '#8b9198' },
-  UNKNOWN: { label: '状態不明', color: '#8b9198' },
+// 状態ごとの色。Tower 本体の画面と同じ。ここに無い状態は灰色
+const COLOR: Record<string, string> = {
+  WAITING_APPROVAL: '#f2943c',
+  WAITING_INPUT: '#62a3f5',
+  ERROR: '#f0645f',
+  COMPLETED: '#9cbd9f',
+  RUNNING: '#58b368',
 }
-const UNKNOWN = { label: '状態不明', color: '#8b9198' }
+const GRAY = '#8b9198'
+
+/** 画面と送る文の文言。言語は register の先頭で 1 回決める */
+let w: Words
+
+/** 実行環境のロケール。取得できなければ undefined */
+function localeOf(): string | undefined {
+  try {
+    return Intl.DateTimeFormat().resolvedOptions().locale
+  } catch {
+    return undefined
+  }
+}
 
 type Json = Record<string, unknown>
 const text = (v: unknown): string | null => (typeof v === 'string' && v.trim() !== '' ? v.trim() : null)
@@ -116,7 +126,7 @@ async function refresh($: Engine): Promise<void> {
   let fresh: TowerView
   try {
     const now = await $.clock.now()
-    const sessions = inOrder((await records($, now)).map(f => toSession(f.record, f.readAt, now)))
+    const sessions = inOrder((await records($, now)).map(f => toSession(f.record, f.readAt, now, w)))
     fresh = { kind: 'ok', sessions }
   } catch {
     // 保存先が読めなかった回は、前の表示のままにする
@@ -128,8 +138,6 @@ async function refresh($: Engine): Promise<void> {
 /** いま出ている質問を見分ける印。次の質問が来たら変わるので、枠はまた出る */
 const asked = (s: TowerSession): string => `${s.question ?? ''}\n${s.replies.join('\n')}`
 
-// 受け取ったセッションは、この前置きでユーザーの指示だと分かる
-const ENVELOPE = '【Claude Tower 経由のユーザー指示】'
 /** 同じ宛先・同じ文面の指示を二重送信とみなす間隔 */
 const DOUBLE_SEND_MS = 30_000
 const recent = new Map<string, number>()
@@ -138,19 +146,19 @@ const recent = new Map<string, number>()
 async function carry($: Engine, sessionId: string, label: string, body: string): Promise<string> {
   const now = await $.clock.now()
   const key = `${sessionId}\n${body}`
-  if ([...body].length > MAX_MESSAGE_CHARS) return `指示が長すぎます(${MAX_MESSAGE_CHARS}文字まで)`
+  if ([...body].length > MAX_MESSAGE_CHARS) return w.tooLong(MAX_MESSAGE_CHARS)
   if (now - (recent.get(key) ?? -DOUBLE_SEND_MS) < DOUBLE_SEND_MS) {
-    return '同じ宛先に同じ指示を送ったばかりです(二重送信を防ぎました)'
+    return w.doubleSend
   }
   recent.set(key, now)
   try {
-    const sent = await $.session.send({ to: { sessionId }, text: `${ENVELOPE}\n${body}` })
-    if (sent.isDelivered) return `「${label}」に送りました`
+    const sent = await $.session.send({ to: { sessionId }, text: `${w.envelope}\n${body}` })
+    if (sent.isDelivered) return w.sentTo(label)
     recent.delete(key)
 
-    return `「${label}」に送れませんでした: ${sent.reason}`
+    return w.notSentTo(label, sent.reason)
   } catch {
-    return `「${label}」に届いたか確認できませんでした。相手のセッションを開いて確かめてください`
+    return w.unsureSentTo(label)
   }
 }
 
@@ -177,20 +185,20 @@ async function propose($: Engine, text: string): Promise<void> {
     const sessions = await shown($)
     const reply = await $.model.complete({
       model: await $.session.model(),
-      system: SYSTEM,
-      prompt: promptFor(sessions, mine?.id ?? null, text),
+      system: w.system,
+      prompt: promptFor(sessions, mine?.id ?? null, text, w),
       maxTokens: 8000,
     })
     if (reply.isAnswered) {
-      const parsed = parseProposal(reply.text, sessions, mine?.id ?? null)
+      const parsed = parseProposal(reply.text, sessions, mine?.id ?? null, w)
       next = parsed.isOk
         ? { kind: 'proposed', text, proposal: parsed.proposal }
         : { kind: 'failed', text, reason: parsed.reason }
     } else {
-      next = { kind: 'failed', text, reason: `下書きを作れませんでした(${reply.reason})` }
+      next = { kind: 'failed', text, reason: w.noDraftFor(reply.reason) }
     }
   } catch {
-    next = { kind: 'failed', text, reason: '下書きを作れませんでした。もう一度試してください' }
+    next = { kind: 'failed', text, reason: w.noDraft }
   }
   // 作っている間に取り消されていたら、案は出さない
   await update($, order, old => (old.kind === 'thinking' && old.text === text ? next : old))
@@ -209,19 +217,19 @@ async function approve($: Engine): Promise<void> {
     // 確認のあとに終了したセッションへは送らない
     const outcome = live.has(d.sessionId)
       ? await carry($, d.sessionId, d.to, d.message)
-      : `「${d.to}」は終了または切断されています`
+      : w.gone(d.to)
     results.push({ to: d.to, message: d.message, outcome })
   }
   await update($, order, (): TowerOrder => ({ kind: 'sent', text: now.text, results }))
 }
 
 async function markRead($: Engine, sessions: TowerSession[]): Promise<void> {
-  let line = '確認済みにしました'
+  let line = w.markedRead
   try {
     const now = await $.clock.now()
     for (const s of sessions) await $.store.set(READ + s.id, now)
   } catch {
-    line = '確認済みにできませんでした。もう一度押してください'
+    line = w.notMarkedRead
   }
   await tell($, line)
   await refresh($)
@@ -246,7 +254,7 @@ async function safe($: Engine, s: string): Promise<string> {
   try {
     return await $.session.redact(s.slice(0, 20_000))
   } catch {
-    return '(伏せ字にできなかったため表示しません)'
+    return w.notRedacted
   }
 }
 
@@ -270,7 +278,7 @@ function record($: Engine, event: () => SessionEvent | Promise<SessionEvent>): P
   saving = saving
     .then(async () => {
       if (mine === null) return
-      mine = apply(mine, await event(), await $.clock.now())
+      mine = apply(mine, await event(), await $.clock.now(), w)
       await $.store.set(SESSION + mine.id, mine)
     })
     .catch(() => undefined)
@@ -306,9 +314,11 @@ function open($: Engine): Promise<unknown> {
   return saving
 }
 
-export const register: Register = on => {
+export const register: Register = (on, options) => {
+  w = wordsFor(langFor(options.language, localeOf()))
+
   on('session.start', async ($, e, next) => {
-    await $.command.register({ name: 'tower-pane', description: 'Claude Tower のパネルを開く' })
+    await $.command.register({ name: 'tower-pane', description: w.commandDescription })
     void open($).then(() => refresh($))
     $.clock.every(BEAT_MS, () => record($, () => ({ kind: 'beat' })))
     $.clock.every(POLL_MS, () => refresh($))
@@ -354,7 +364,7 @@ export const register: Register = on => {
         return { kind: 'ask', question: question === null ? null : await safe($, question) }
       })
     }
-    if (name === 'ExitPlanMode') void record($, () => ({ kind: 'ask', question: '計画の確認を求めています' }))
+    if (name === 'ExitPlanMode') void record($, () => ({ kind: 'ask', question: w.planQuestion }))
     // Claude Desktop がターンの終わりに出す「次の一手」の箱
     const suggestion = name === 'mcp__ccd_turn__wrap_up' ? suggestionFrom(input) : null
     if (suggestion !== null) {
@@ -403,7 +413,7 @@ export const register: Register = on => {
   on('command.run', { command: 'tower-pane' }, async $ => {
     await $.ui.open({ id: PANE, title: TITLE })
 
-    return { text: 'Claude Tower のパネルを開きました。' }
+    return { text: w.commandDone }
   })
 
   // 入力欄の上の帯: ほかのセッションに要対応があるときだけ、1 行で知らせる
@@ -412,7 +422,7 @@ export const register: Register = on => {
     const line =
       e.props.hasSurvey || now.kind !== 'ok'
         ? null
-        : bandText(now.sessions, mine?.id ?? null, Object.fromEntries(Object.entries(STATUS).map(([k, v]) => [k, v.label])))
+        : bandText(now.sessions, mine?.id ?? null, w)
     if (line === null || now.kind !== 'ok') return next(e)
     // 手で閉じた帯は、要対応の顔ぶれが変わるまで出さない
     const key = bandKey(now.sessions, mine?.id ?? null)
@@ -429,8 +439,8 @@ export const register: Register = on => {
             {line}
           </Text>
         </Box>
-        <Button key="band:open" plain label="Tower を開く" onPress={() => $.ui.open({ id: PANE, title: TITLE })} />
-        <Button key="band:close" plain dimColor label="閉じる" onPress={() => update($, dismissed, () => key)} />
+        <Button key="band:open" plain label={w.openTower} onPress={() => $.ui.open({ id: PANE, title: TITLE })} />
+        <Button key="band:close" plain dimColor label={w.close} onPress={() => update($, dismissed, () => key)} />
       </Box>
     )
   })
@@ -444,7 +454,7 @@ export const register: Register = on => {
     const line = await read($, notice)
     const plan = await read($, order)
 
-    if (now.kind === 'loading') return <Text dimColor>読み込み中…</Text>
+    if (now.kind === 'loading') return <Text dimColor>{w.loading}</Text>
     // 自分のセッションには直接送れない。入力はこの会話の入力欄でできるので、カードには出さない
     const self = mine?.id ?? null
 
@@ -468,7 +478,7 @@ export const register: Register = on => {
     const unfolded = await read($, full)
 
     const card = (s: TowerSession) => {
-      const st = STATUS[s.status] ?? UNKNOWN
+      const st = { label: w.status[s.status] ?? w.status.UNKNOWN, color: COLOR[s.status] ?? GRAY }
       const open = isOpen(s)
       // 長い応答は冒頭だけ。全文は押して開く
       const report = s.lastReport === null ? null : preview(s.lastReport)
@@ -508,16 +518,21 @@ export const register: Register = on => {
                         {`${open ? '▾' : '▸'} ${s.label}`}
                       </Text>
                     </Box>
+                    {/* 名前が長いときに縮むのは名前だけ。印と状態は縮めない(縮むと 1 文字ずつ縦に折れる) */}
                     {s.id === self && (
-                      <Text size="caption" dimColor>
-                        このセッション
-                      </Text>
+                      <Box flexShrink={0}>
+                        <Text size="caption" dimColor>
+                          {w.thisSession}
+                        </Text>
+                      </Box>
                     )}
-                    <Text size="caption" color={st.color}>
-                      {st.label}
-                      {s.isInferred ? '(推定)' : ''}
-                      {s.waited !== null ? `・${s.waited}` : ''}
-                    </Text>
+                    <Box flexShrink={0}>
+                      <Text size="caption" color={st.color}>
+                        {st.label}
+                        {s.isInferred ? w.inferred : ''}
+                        {s.waited !== null ? `${w.dot}${s.waited}` : ''}
+                      </Text>
+                    </Box>
                   </Box>
                   {s.status === 'RUNNING' && s.activity !== null && (
                     <Text size="caption" dimColor wrap="truncate-end">
@@ -531,14 +546,14 @@ export const register: Register = on => {
               <Button
                 key={`open:${s.id}`}
                 plain
-                label="セッションを切り替え"
+                label={w.switchSession}
                 onPress={async () => {
                   // Claude Desktop がそのセッションを開くリンクを、OS の既定の開き方で開く
                   const command = openerFor(platform, sessionLink(s.hostId ?? ''))
                   if (command !== null) await $.process.run(command)
                 }}
               >
-                {Svg !== null ? <Svg source={SESSION_SWITCH_ICON} alt="セッションを切り替え" width={20} height={20} /> : '↗'}
+                {Svg !== null ? <Svg source={SESSION_SWITCH_ICON} alt={w.switchSession} width={20} height={20} /> : '↗'}
               </Button>
             )}
           </Box>
@@ -569,7 +584,7 @@ export const register: Register = on => {
                   key={`more:${s.id}`}
                   plain
                   dimColor
-                  label={isWhole ? '冒頭だけにする' : '続きを表示'}
+                  label={isWhole ? w.showLess : w.showMore}
                   onPress={() => update($, full, old => ({ ...old, [s.id]: !isWhole }))}
                 />
               </Box>
@@ -579,12 +594,12 @@ export const register: Register = on => {
               <Box flexDirection="column">
                 {s.approval !== null && (
                   <Text size="caption" dimColor>
-                    直前に呼んだツール
+                    {w.lastTool}
                   </Text>
                 )}
                 {s.approval !== null && <Text mono>{s.approval}</Text>}
                 <Text size="caption" dimColor>
-                  承認は、セッション切替のアイコンで開いたセッションの画面で行います
+                  {w.approveThere}
                 </Text>
               </Box>
             )}
@@ -619,7 +634,7 @@ export const register: Register = on => {
               <Box flexDirection="row">
                 <Button
                   key={`read:${s.id}`}
-                  label="確認済みにする"
+                  label={w.markRead}
                   variant="secondary"
                   onPress={() => markRead($, [s])}
                 />
@@ -630,8 +645,8 @@ export const register: Register = on => {
                 <Input
                   key={`say:${s.id}:${sent[s.id] ?? 0}`}
                   rows={3}
-                  submitLabel="送信"
-                  placeholder={s.status === 'WAITING_INPUT' ? '回答を入力' : 'このセッションへの指示を入力'}
+                  submitLabel={w.send}
+                  placeholder={s.status === 'WAITING_INPUT' ? w.answerHere : w.instructHere}
                   onSubmit={value => send(s, value)}
                 />
               </Box>
@@ -655,12 +670,12 @@ export const register: Register = on => {
             </Box>
             <Text size="caption" color={plan.kind === 'proposed' && plan.proposal.deliveries.length > 0 ? '#f2943c' : 'inactive'}>
               {plan.kind === 'thinking'
-                ? '下書きを作成中…'
+                ? w.drafting
                 : plan.kind === 'failed'
-                  ? '失敗'
+                  ? w.failed
                   : plan.kind === 'sent'
-                    ? plan.results.length === 0 ? '送信中…' : '送信しました'
-                    : plan.proposal.deliveries.length > 0 ? '確認待ち' : '回答'}
+                    ? plan.results.length === 0 ? w.sending : w.sent
+                    : plan.proposal.deliveries.length > 0 ? w.toConfirm : w.answer}
             </Text>
           </Box>
           {plan.kind === 'failed' && <Text color="#f0645f">{plan.reason}</Text>}
@@ -669,7 +684,7 @@ export const register: Register = on => {
             plan.proposal.deliveries.map(d => (
               <Box flexDirection="column">
                 <Text size="caption" dimColor>
-                  {d.to} あて
+                  {w.to(d.to)}
                 </Text>
                 <Text>{d.message}</Text>
               </Box>
@@ -690,11 +705,11 @@ export const register: Register = on => {
             ))}
           <Box flexDirection="row" gap={1}>
             {plan.kind === 'proposed' && plan.proposal.deliveries.length > 0 && (
-              <Button key="order:ok" label="この内容で送信" variant="primary" onPress={() => approve($)} />
+              <Button key="order:ok" label={w.sendThis} variant="primary" onPress={() => approve($)} />
             )}
             {plan.kind === 'thinking' || (plan.kind === 'proposed' && plan.proposal.deliveries.length > 0)
-              ? close('取り消す')
-              : close('閉じる')}
+              ? close(w.cancel)
+              : close(w.close)}
           </Box>
         </Box>
       )
@@ -724,32 +739,32 @@ export const register: Register = on => {
         {line !== '' && <Text size="caption">{line}</Text>}
 
         {/* 何も起きていないときは静かに、要対応があるときだけ色を付けて目立たせる。空の節は出さない */}
-        {attention.length > 0 && section('要対応', attention.length, '#f2943c')}
+        {attention.length > 0 && section(w.attention, attention.length, '#f2943c')}
         {divided(attention, card)}
 
         {/* 応答が終わっただけのものは、止まってはいない。要対応を埋めないよう、節を分けて閉じたまま並べる */}
-        {finished.length > 0 && section('応答完了(未確認)', finished.length)}
+        {finished.length > 0 && section(w.finished, finished.length)}
         {divided(finished, card)}
         {finished.length > 1 && (
           <Box flexDirection="row">
-            <Button key="read:all" label="すべて確認済みにする" variant="secondary" onPress={() => markRead($, finished)} />
+            <Button key="read:all" label={w.markAllRead} variant="secondary" onPress={() => markRead($, finished)} />
           </Box>
         )}
 
-        {others.length > 0 && section('セッション', others.length)}
+        {others.length > 0 && section(w.sessions, others.length)}
         {divided(others, card)}
 
-        {now.sessions.length === 0 && <Text dimColor>開いているセッションはありません</Text>}
+        {now.sessions.length === 0 && <Text dimColor>{w.noSessions}</Text>}
 
-        {section('まとめて頼む')}
+        {section(w.ask)}
         {planned}
         {plan.kind !== 'thinking' && (
           <Box flexDirection="column" width="100%">
             <Input
               key={`say:tower:${sent.tower ?? 0}`}
               rows={3}
-              submitLabel="下書きを作る"
-              placeholder="例: 全体の状況を教えて"
+              submitLabel={w.draft}
+              placeholder={w.askExample}
               onSubmit={value => send(null, value)}
             />
           </Box>

@@ -53,6 +53,8 @@ export type SessionRecord = {
   isInferred: boolean
   /** 始まったターンの応答がまだ終わっていないか */
   isTurnOpen: boolean
+  /** Claude が動いているか(ターンの最中か、裏のエージェントが動いている)。応答が終わっても、手が空くまでは真。古い版の記録には無い */
+  isBusy?: boolean
   lastPrompt: string | null
   lastReport: string | null
   question: string | null

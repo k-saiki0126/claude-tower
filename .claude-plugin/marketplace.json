@@ -1,6 +1,6 @@
 {
   "name": "claude-tower",
-  "description": "Claude Tower: 開いている全セッションの状況を 1 つのパネルに並べる mod",
+  "description": "Claude Tower: a mod that shows every open Claude Code session in one panel",
   "owner": {
     "name": "k-saiki"
   },
@@ -8,7 +8,7 @@
     {
       "name": "tower-pane",
       "source": "./mods/tower-pane",
-      "description": "開いている全セッションの状況を Claude のパネルに並べ、そこから各セッションに指示を送る"
+      "description": "See every open Claude Code session in one panel, and send instructions to each of them from there"
     }
   ]
 }

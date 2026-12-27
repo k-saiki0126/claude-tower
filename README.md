@@ -6,9 +6,9 @@ English | [日本語](README.ja.md)
 
 It is a single Claude Code mod (`tower-pane`). No background app, no settings hooks, no network connections of its own.
 
-<img src="docs/screenshot.png" alt="The Claude Tower panel: two sessions that need attention, one finished, two others" width="480">
+<img src="docs/screenshot.png" alt="The Claude Tower panel, displayed in Japanese: two sessions that need attention, one finished, two others" width="480">
 
-*The image is a reproduction with sample content (source: `docs/screenshot.html`), not a capture of a real session. The interface is in Japanese; the headings read "Needs attention", "Finished (unread)", "Sessions" and "Ask across sessions".*
+*The image is a reproduction with sample content (source: `docs/screenshot.html`), not a capture of a real session. It shows the panel in Japanese; in English the headings read "Needs attention", "Finished (unread)", "Sessions" and "Ask across sessions".*
 
 ## What it does
 
@@ -54,11 +54,11 @@ Details: [security rules](docs/security.md) (Japanese).
 ## Good to know
 
 - **Unofficial.** Not made, affiliated with, or endorsed by Anthropic.
-- **The interface is in Japanese only.**
+- **The interface is in English or Japanese.** By default it is Japanese when your system locale is Japanese, and English otherwise. To choose, set "Claude Tower language" in `/config`.
 - **Tested on Claude Desktop for Windows only.** Switching sessions is written to work on macOS and Linux too, but has not been tried on a real machine. Reports are welcome.
 - **What is stored.** Part of each session's last instruction and response is kept in a local store (`~/.claude/plugins/store`), after redaction, and removed when the session ends. Nothing leaves your machine, except that "Ask across sessions" passes a short summary of the list to the model through the session's own connection.
 - **It may break.** The mod API is new, and the link used to switch sessions is not a documented one. An update to Claude Code or Claude Desktop can stop it working.
-- Parts of the panel have been checked only by automated tests, not on screen. [Test results](docs/test-results.md) lists which, and [limitations](docs/limitations.md) lists what it cannot do (both Japanese).
+- Parts of the panel, including the English display, have been checked only by automated tests, not on screen. [Test results](docs/test-results.md) lists which, and [limitations](docs/limitations.md) lists what it cannot do (both Japanese).
 
 ## How it works
 

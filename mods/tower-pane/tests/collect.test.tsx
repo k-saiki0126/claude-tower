@@ -1,6 +1,8 @@
+import type { On } from 'claude-code'
 import { expect, mock, test } from 'claude-code/testing'
 
 import { newRecord } from '../hooks/record'
+import type { SessionRecord } from '../types'
 
 const PANE = {
   plugin: 'tower-pane',
@@ -16,19 +18,14 @@ const PANE = {
   },
 } as const
 
-test('自分の出来事を共有の保存先に書き、別のセッションの記録と並べてパネルに出す', async ($, on) => {
-  // 別のセッションの mod が書いた記録
-  // 保存先はテストの中に持ち、あとで中身を直接確かめる
-  const store = new Map<string, unknown>(Object.entries({
-    'session:other': {
-      ...newRecord('other', 1_000_000),
-      title: '請求の修正',
-      project: 'billing',
-      hostId: 'local_other',
-      status: 'WAITING_INPUT',
-      question: '方針 A で進めますか?',
-    },
-  }))
+const BAND = {
+  plugin: 'tower-pane',
+  component: 'AbovePrompt',
+  props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 3, bodyColumns: 60, scroll: PANE.props.scroll, view: {} },
+} as const
+
+/** mod の下に立つエンジンの代わり。モデルは reply を返し、渡された文と、届けた文を控える */
+function engine(on: On, store: Map<string, unknown>, reply: string) {
   on('store.get', (_, e) => ({ value: store.get(e.key) }))
   on('store.set', (_, e) => {
     store.set(e.key, e.value)
@@ -55,12 +52,12 @@ test('自分の出来事を共有の保存先に書き、別のセッション�
   on('session.model', () => ({ value: 'claude-test' }))
   const asked: string[] = []
   on('model.complete', (_, e) => {
-    asked.push(e.prompt)
+    asked.push(`${e.system ?? ''}\n\n${e.prompt}`)
 
     return {
       value: {
         isAnswered: true,
-        text: '{"answer": "請求の修正に伝えます", "note": null, "deliveries": [{"session_id": "other", "message": "方針 A で進めてください"}]}',
+        text: reply,
         usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
         model: 'claude-test',
       },
@@ -72,6 +69,28 @@ test('自分の出来事を共有の保存先に書き、別のセッション�
 
     return { isDelivered: true as const }
   })
+
+  return { clock, asked, delivered }
+}
+
+test('自分の出来事を共有の保存先に書き、別のセッションの記録と並べてパネルに出す', { options: { language: 'ja' } }, async ($, on) => {
+  // 別のセッションの mod が書いた記録
+  // 保存先はテストの中に持ち、あとで中身を直接確かめる
+  const store = new Map<string, unknown>(Object.entries({
+    'session:other': {
+      ...newRecord('other', 1_000_000),
+      title: '請求の修正',
+      project: 'billing',
+      hostId: 'local_other',
+      status: 'WAITING_INPUT',
+      question: '方針 A で進めますか?',
+    },
+  }))
+  const { clock, asked, delivered } = engine(
+    on,
+    store,
+    '{"answer": "請求の修正に伝えます", "note": null, "deliveries": [{"session_id": "other", "message": "方針 A で進めてください"}]}',
+  )
 
   await $.session.start({ cwd: 'C:/work/claude-tower', surface: 'desktop', isInteractive: true })
   await $.session.state({ status: 'busy' })
@@ -125,15 +144,103 @@ test('自分の出来事を共有の保存先に書き、別のセッション�
   await ui.unmount()
 
   // 入力欄の上の帯: ほかのセッションの要対応を 1 行で知らせる。自分のセッションは数えない
-  const band = await $.ui.mount({
-    plugin: 'tower-pane',
-    component: 'AbovePrompt',
-    surface: 'desktop',
-    props: { hasSurvey: false, isCollapsed: false, isWorking: false, maxRows: 3, bodyColumns: 60, scroll: PANE.props.scroll, view: {} },
-  })
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
   expect((await band.find({ type: 'Text', text: /^要対応/ }))?.text).toBe('要対応 1 件: 請求の修正(回答待ち)')
   // 帯は閉じられる。閉じたあとは、要対応の顔ぶれが変わるまで出ない
   await band.press({ key: 'band:close' })
   expect(await band.find({ type: 'Text', text: /^要対応/ })).toBeUndefined()
+  await band.unmount()
+})
+
+const JAPANESE = /[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef]/
+
+test('language が en なら、パネルも帯も、送る文の前置きも、モデルに渡す文も英語', { options: { language: 'en' } }, async ($, on) => {
+  const now = 1_000_000
+  const other = (id: string, change: Partial<SessionRecord>) => ({
+    ...newRecord(id, now),
+    title: id,
+    project: 'repo',
+    hostId: `local_${id}`,
+    ...change,
+  })
+  const store = new Map<string, unknown>(
+    [
+      other('approval', { status: 'WAITING_APPROVAL', since: now - 15 * 60_000, tool: { name: 'Bash', detail: 'npm test' } }),
+      other('asking', {
+        status: 'WAITING_INPUT',
+        isInferred: true,
+        since: now - 12 * 60_000,
+        completedAt: now - 12 * 60_000,
+        lastReport: 'A long report.\n'.repeat(60),
+        question: 'Go with plan A?',
+      }),
+      other('done-1', { status: 'COMPLETED', completedAt: now }),
+      other('done-2', { status: 'COMPLETED', completedAt: now }),
+      other('working', { status: 'RUNNING' }),
+      other('unnamed', { title: null, project: '' }),
+      other('stale', { seenAt: now - 10 * 60_000 }),
+    ].map(r => [`session:${r.id}`, r]),
+  )
+  const { clock, asked, delivered } = engine(
+    on,
+    store,
+    '{"answer": null, "note": null, "deliveries": [{"session_id": "asking", "message": "Go with plan A"}]}',
+  )
+  // セッションを切り替えるアイコンは、OS が分かるときだけ出る
+  on('session.info', () => ({ value: { transcriptPath: '', platform: 'windows' } }))
+
+  await $.session.start({ cwd: 'C:/work/claude-tower', surface: 'desktop', isInteractive: true })
+  await $.turn.complete({ answer: '', reason: 'error', durationMs: 10, isAborted: false, turnId: 't1' })
+  await clock.advance(3000)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // 閉じているカードも開いて、隠れている文言まで出す
+  for (const id of ['done-1', 'done-2', 'working', 'unnamed', 'stale', 'me']) await ui.press({ key: `fold:${id}` })
+  const texts = async () => (await ui.findAll({ type: 'Text' })).map(found => found.text)
+  const labels = async () => (await ui.findAll({ type: 'Button' })).map(found => found.props.label)
+
+  const shown = await texts()
+  for (const heading of ['Needs attention', 'Finished (unread)', 'Sessions', 'Ask across sessions']) expect(shown).toContain(heading)
+  for (const status of [
+    'Waiting for approval · 15 min',
+    'Waiting for answer (guess) · 12 min',
+    'Finished',
+    'Working',
+    'Idle',
+    'Disconnected',
+    'Error',
+  ]) {
+    expect(shown).toContain(status)
+  }
+  expect(shown).toContain('This session')
+  expect(shown).toContain('The response ended with an error (no details available)')
+  const buttons = await labels()
+  for (const label of ['▾ (no name)', 'Switch to session', 'Show more', 'Mark as read', 'Mark all as read']) expect(buttons).toContain(label)
+  expect(JSON.stringify(await ui.drawn())).not.toMatch(JAPANESE)
+
+  await ui.press({ key: 'read:done-1' })
+  expect(await texts()).toContain('Marked as read')
+
+  await ui.input({ key: 'say:tower:0', text: 'Tell asking to go with plan A' })
+  await clock.settle()
+  expect(asked.length).toBe(1)
+  expect(asked[0]).toContain('Do not broadcast to every session')
+  expect(asked[0]).not.toMatch(JAPANESE)
+  expect(await texts()).toContain('To asking')
+  expect(await labels()).toContain('Send this')
+  expect(JSON.stringify(await ui.drawn())).not.toMatch(JAPANESE)
+
+  await ui.press({ key: 'order:ok' })
+  await clock.settle()
+  expect(delivered).toEqual([{ to: 'asking', text: '[User instruction via Claude Tower]\nGo with plan A' }])
+  expect(await texts()).toContain('Sent to "asking"')
+  expect(JSON.stringify(await ui.drawn())).not.toMatch(JAPANESE)
+  await ui.unmount()
+
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await band.find({ type: 'Text' }))?.text).toBe(
+    'Needs attention (2): approval (Waiting for approval · 15 min), asking (Waiting for answer · 12 min)',
+  )
+  expect((await band.findAll({ type: 'Button' })).map(found => found.props.label)).toEqual(['Open Tower', 'Close'])
   await band.unmount()
 })
