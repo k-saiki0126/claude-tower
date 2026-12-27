@@ -2,9 +2,9 @@
 
 [English](README.md) | 日本語
 
-<img src="docs/demo.gif" alt="Claude Desktop で開いた Claude Tower のパネルの録画。応答完了が 1 件、作業中が 2 件あり、それぞれが動かしているツールの表示が変わっていく" width="480">
+<img src="docs/window.png" alt="Claude Desktop の画面。左に会話、右に Claude Tower のパネルがあり、入力欄の上の 1 行が要対応のセッションを知らせている" width="820">
 
-実際のパネルを録画したもの(Windows の Claude Desktop)。2 つのセッションが作業している間の様子。
+パネルは Claude Desktop の右側に出る。入力欄の上の 1 行は、要対応のセッションの知らせ。画像は、サンプルの内容で画面全体を再現したもの(実際の画面写真ではない。元は `docs/window.html`)。
 
 公式 Claude Desktop(コードタブ)で動かしている複数の Claude Code セッションを、1 か所で見て、指示を出すためのパネル。Claude の mod(`mods/tower-pane`)1 つでできている。常駐アプリやフックの設定は無い。
 

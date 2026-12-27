@@ -1,0 +1,109 @@
+<!doctype html><html lang="en"><meta charset="utf-8">
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#1a1a19;color:#ecebe6;font:15px/1.6 "Segoe UI",system-ui,sans-serif;width:1160px;height:840px;overflow:hidden}
+
+*{box-sizing:border-box}
+
+.tab{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #2c2c2a;color:#b9b8b2}
+.tab .t{border:1px solid #3a3a37;border-radius:9px;padding:5px 12px;color:#ecebe6;background:#222221}
+.tab .t span{color:#9a9993;margin-left:6px}
+.wrap{padding:8px 24px 26px}
+.sec{font-size:13px;font-weight:600;margin:20px 0 8px;display:flex;gap:8px}
+.sec i{font-style:normal;color:#8b8a85;font-weight:400}
+.card{border:1px solid #3a3a37;border-radius:12px;padding:11px 14px;display:flex;align-items:center;gap:10px;flex:1}
+.row{display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.dot{width:14px;height:14px;border-radius:50%;flex:none}
+.name{font-weight:600;font-size:16px;flex:1;white-space:nowrap}
+.me{font-size:12.5px;color:#9a9993}
+.st{font-size:13px;white-space:nowrap}
+.sw{width:22px;height:22px;flex:none;color:#9a9993}
+.act{font-size:12.5px;color:#8b8a85;margin-top:1px}
+.col{flex:1;min-width:0}
+.body{padding:2px 30px 6px 30px;margin-bottom:8px}
+.place{font-size:12.5px;color:#8b8a85;margin-bottom:8px}
+.bubble{background:#2a2a28;border-radius:14px;padding:10px 16px;margin:0 0 10px auto;width:fit-content;max-width:88%}
+.q{border:1px solid #3a3a37;border-radius:12px;padding:12px 18px;margin:10px 0}
+.q b{display:block;margin-bottom:10px}
+.btn{display:inline-block;border-radius:9px;padding:5px 14px;font-size:14px;background:#3a3a37;margin-right:8px}
+.btn.p{background:#ecebe6;color:#1a1a19;font-weight:600}
+.in{display:flex;gap:10px;align-items:flex-start}
+.in div{flex:1;background:#242423;border-radius:12px;padding:10px 14px;color:#77766f;min-height:44px}
+.in.tall div{min-height:84px}
+p{margin:0 0 8px}
+
+.win{display:flex;width:1160px;height:840px}
+.side{width:190px;background:#151514;border-right:1px solid #2c2c2a;padding:14px 10px;font-size:13px;color:#b9b8b2}
+.side h4{margin:14px 6px 6px;font-size:11.5px;color:#77766f;font-weight:400}
+.side .s{padding:6px 8px;border-radius:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.side .s.on{background:#2a2a28;color:#ecebe6}
+.side .new{border:1px solid #3a3a37;border-radius:9px;padding:6px 10px;color:#ecebe6;text-align:center}
+.main{flex:1;min-width:0;display:flex;flex-direction:column;border-right:1px solid #2c2c2a}
+.main .head{padding:11px 18px;border-bottom:1px solid #2c2c2a;font-weight:600;font-size:14px}
+.main .head span{color:#77766f;font-weight:400;font-size:12.5px;margin-left:8px}
+.chat{flex:1;padding:18px 18px 0;font-size:13.5px;overflow:hidden}
+.chat .bubble{font-size:13.5px}
+.tool{border:1px solid #2c2c2a;border-radius:10px;padding:7px 12px;color:#9a9993;font:12px/1.5 Consolas,monospace;margin:8px 0}
+.band{margin:0 18px 8px;border:1px solid #f2943c;border-radius:10px;padding:7px 12px;font-size:12.5px;display:flex;align-items:center;gap:8px;color:#f2943c}
+.band b{flex:1;font-weight:400}
+.band .btn{font-size:12.5px;margin:0;color:#ecebe6;white-space:nowrap}
+.prompt{margin:0 18px 16px;background:#242423;border-radius:14px;padding:12px 16px;color:#77766f;min-height:70px;font-size:13.5px}
+.pane{width:520px;flex:none;overflow:hidden}
+.pane .inner{width:600px;zoom:.8667}
+</style>
+<div class="win">
+<div class="side">
+<div class="new">＋ New session</div>
+<h4>shop-api</h4>
+<div class="s">Speed up search</div>
+<div class="s on">Add tests</div>
+<h4>billing</h4>
+<div class="s">Fix invoices</div>
+<h4>docs</h4>
+<div class="s">Tidy the runbook</div>
+<h4>admin-web</h4>
+<div class="s">Admin screen design</div>
+</div>
+<div class="main">
+<div class="head">Add tests<span>shop-api</span></div>
+<div class="chat">
+<div class="bubble">Add tests for the cart total calculation</div>
+<p>I read the total calculation. Discounts and shipping combine in 4 ways, so I will write a test for each.</p>
+<div class="tool">Edit: tests/cart.test.ts</div>
+<p>Added 4 tests. Running them to check.</p>
+<div class="tool">Bash: npm test</div>
+</div>
+<div class="band"><b>Needs attention (2): Speed up search (Waiting for answer · 12 min), Fix invoices (Waiting for approval · 3 min)</b><span class="btn">Open Tower</span></div>
+<div class="prompt">Reply</div>
+</div>
+<div class="pane"><div class="inner"><div class="tab"><div class="t">Plugin<span>tower-pane</span>&nbsp;&nbsp;✕</div>＋</div>
+<div class="wrap">
+<div class="sec" style="color:#f2943c">Needs attention <i>2</i></div>
+
+<div class="row"><div class="card" style="border-color:#62a3f5"><div class="dot" style="background:#62a3f5"></div><div class="name">▾ Speed up search</div><div class="st" style="color:#62a3f5">Waiting for answer · 12 min</div></div>
+<svg class="sw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="14" height="14" rx="3"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/><path d="M11 14h6m-2.5-2.5L17 14l-2.5 2.5"/></svg></div>
+<div class="body">
+<div class="place">shop-api</div>
+<div class="bubble">Product search is slow. Find out why</div>
+<p>The cause is that the product name search does not use an index. There are two ways to fix it.</p>
+<div class="q"><b>Which fix do you want?</b><span class="btn p">Add an index</span><span class="btn">Rework the search</span></div>
+<div class="in"><div>Type your answer</div><span class="btn">Send</span></div>
+</div>
+
+<div class="row"><div class="card" style="border-color:#f2943c"><div class="dot" style="background:#f2943c"></div><div class="name">▸ Fix invoices</div><div class="st" style="color:#f2943c">Waiting for approval · 3 min</div></div>
+<svg class="sw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="14" height="14" rx="3"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/><path d="M11 14h6m-2.5-2.5L17 14l-2.5 2.5"/></svg></div>
+
+<div class="sec">Finished (unread) <i>1</i></div>
+<div class="row"><div class="card"><div class="dot" style="background:#9cbd9f"></div><div class="name">▸ Tidy the runbook</div><div class="st" style="color:#9cbd9f">Finished · 39 min</div></div>
+<svg class="sw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="14" height="14" rx="3"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/><path d="M11 14h6m-2.5-2.5L17 14l-2.5 2.5"/></svg></div>
+
+<div class="sec">Sessions <i>2</i></div>
+<div class="row"><div class="card"><div class="dot" style="background:#58b368"></div><div class="col"><div style="display:flex;gap:10px;align-items:center"><div class="name">▸ Add tests</div><div class="me">This session</div><div class="st" style="color:#58b368">Working</div></div><div class="act">Bash: npm test</div></div></div>
+<svg class="sw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="14" height="14" rx="3"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/><path d="M11 14h6m-2.5-2.5L17 14l-2.5 2.5"/></svg></div>
+<div class="row"><div class="card"><div class="dot" style="background:#8b9198"></div><div class="name">▸ Admin screen design</div><div class="st" style="color:#8b9198">Idle</div></div>
+<svg class="sw" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="14" height="14" rx="3"/><path d="M4 16V6a2 2 0 0 1 2-2h10"/><path d="M11 14h6m-2.5-2.5L17 14l-2.5 2.5"/></svg></div>
+
+<div class="sec">Ask across sessions</div>
+<div class="in tall"><div>e.g. Give me the overall status</div><span class="btn">Draft</span></div>
+</div></div></div>
+</div></html>

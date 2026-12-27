@@ -6,13 +6,13 @@ English | [日本語](README.ja.md)
 
 It is a single Claude Code mod (`tower-pane`). No background app, no settings hooks, no network connections of its own.
 
+<img src="docs/window.en.png" alt="Claude Desktop with the conversation on the left and the Claude Tower panel on the right; a one-line band above the input box reports two sessions that need attention" width="820">
+
+*Where it appears: the panel sits on the right side of Claude Desktop, and the band above the input box reports sessions that need you. A reproduction with sample content (source: `docs/window.en.html`), not a capture of a real session.*
+
 <img src="docs/screenshot.en.png" alt="The Claude Tower panel: two sessions that need attention, one finished, two others" width="480">
 
-*A reproduction with sample content (source: `docs/screenshot.en.html`), not a capture of a real session.*
-
-<img src="docs/demo.gif" alt="A capture of the Claude Tower panel in Claude Desktop, displayed in Japanese: one finished session and two working sessions, with the tool each one is running changing as they work" width="480">
-
-*A capture of the real panel in Claude Desktop for Windows, shown in Japanese, while two sessions were working.*
+*The panel on its own. Also a reproduction with sample content (source: `docs/screenshot.en.html`).*
 
 ## What it does
 
