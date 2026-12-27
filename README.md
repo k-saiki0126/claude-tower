@@ -2,6 +2,10 @@
 
 English | [日本語](README.ja.md)
 
+<img src="docs/demo.gif" alt="A capture of the Claude Tower panel in Claude Desktop, displayed in Japanese: one finished session and two working sessions, with the tool each one is running changing as they work" width="480">
+
+*A capture of the real panel (Claude Desktop for Windows, Japanese display) while two sessions were working.*
+
 **Run five Claude Code sessions, and you lose track of which one is waiting for you.** Claude Tower is a panel that lists every open session in one place, sorted by who has been waiting longest, and lets you answer them from there.
 
 It is a single Claude Code mod (`tower-pane`). No background app, no settings hooks, no network connections of its own.

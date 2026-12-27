@@ -2,6 +2,10 @@
 
 [English](README.md) | 日本語
 
+<img src="docs/demo.gif" alt="Claude Desktop で開いた Claude Tower のパネルの録画。応答完了が 1 件、作業中が 2 件あり、それぞれが動かしているツールの表示が変わっていく" width="480">
+
+実際のパネルを録画したもの(Windows の Claude Desktop)。2 つのセッションが作業している間の様子。
+
 公式 Claude Desktop(コードタブ)で動かしている複数の Claude Code セッションを、1 か所で見て、指示を出すためのパネル。Claude の mod(`mods/tower-pane`)1 つでできている。常駐アプリやフックの設定は無い。
 
 - どのセッションが承認待ち・回答待ち・エラー・完了かが、優先順に並ぶ
