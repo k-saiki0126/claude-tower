@@ -8,6 +8,7 @@ import {
   canTidy,
   inOrder,
   isTidied,
+  isTracked,
   isUnreadDone,
   keepsRecord,
   latestPerHost,
@@ -16,6 +17,7 @@ import {
   bandKey,
   openerFor,
   newRecord,
+  offersTidy,
   preview,
   suggestionFrom,
   toSession,
@@ -59,6 +61,35 @@ test('自分のセッションの応答は、いつも確認済み。ほかの�
   expect(readAtFor('s1', null, 500, now)).toBe(500)
   // 保存先に数でないものが入っていたら、未確認として扱う
   expect(readAtFor('s1', null, 'x', now)).toBe(0)
+})
+
+test('片付けるアイコンは、未確認の応答完了にも出る。要対応と作業中には出ない', async () => {
+  const done = run([{ kind: 'prompt', text: 'x' }, { kind: 'complete', reason: 'answer', text: '済み。' }, { kind: 'idle' }])
+  const at = done.seenAt
+  const unread = toSession(done, 0, at, JA)
+  expect(unread.status).toBe('COMPLETED')
+  expect(offersTidy(unread)).toBe(true)
+  expect(offersTidy(toSession(done, at, at, JA))).toBe(true)
+  // 質問で終わった未確認の応答は回答待ち。読まずに隠せない
+  const asking = run([{ kind: 'prompt', text: 'x' }, { kind: 'complete', reason: 'answer', text: '進めますか?' }, { kind: 'idle' }])
+  expect(offersTidy(toSession(asking, 0, asking.seenAt, JA))).toBe(false)
+  for (const status of ['RUNNING', 'WAITING_APPROVAL', 'WAITING_INPUT', 'ERROR'] as const) {
+    expect(offersTidy({ status, isUnread: true })).toBe(false)
+  }
+})
+
+test('自動実行のセッションは一覧に載せない。Desktop の ID を親から引き継いだだけのものも載せない', async () => {
+  const headless = { isInteractive: false, id: 'child', hostId: null, parentId: null }
+  // アプリが単独で起動した claude -p
+  expect(isTracked(headless)).toBe(false)
+  // Desktop のセッションの中から起動された claude -p。親の ID を環境変数ごと引き継ぐ
+  expect(isTracked({ ...headless, hostId: 'local_1', parentId: 'parent' })).toBe(false)
+  // Desktop のセッション自身。親のセッション ID は無いか、自分の ID
+  expect(isTracked({ ...headless, id: 'me', hostId: 'local_1' })).toBe(true)
+  expect(isTracked({ ...headless, id: 'me', hostId: 'local_1', parentId: 'me' })).toBe(true)
+  // ターミナルで人が開いたセッション
+  expect(isTracked({ ...headless, isInteractive: true })).toBe(true)
+  expect(isTracked({ ...headless, isInteractive: true, hostId: 'local_1', parentId: 'parent' })).toBe(true)
 })
 
 test('片付けられるのは待機中と切断だけ。片付けたあとに動きがあると、また出る', async () => {

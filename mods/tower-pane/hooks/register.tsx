@@ -14,13 +14,14 @@ import {
   FORGET_MS,
   apply,
   bandText,
-  canTidy,
   inOrder,
   isTidied,
+  isTracked,
   isUnreadDone,
   isRecord,
   keepsRecord,
   latestPerHost,
+  offersTidy,
   readAtFor,
   needsAttention,
   openerFor,
@@ -322,11 +323,15 @@ function record($: Engine, event: () => SessionEvent | Promise<SessionEvent>): P
   return saving
 }
 
-/** 記録を始める。読み込み直しのときは、保存先に残っている自分の記録から続ける */
-function open($: Engine): Promise<unknown> {
+/** 記録を始める。読み込み直しのときは、保存先に残っている自分の記録から続ける。自動実行のセッションは記録しない */
+function open($: Engine, isInteractive: boolean): Promise<unknown> {
   saving = saving
     .then(async () => {
       const id = await $.session.id()
+      const hostId = text(await $.env.get('CLAUDE_CODE_HOST_SESSION_ID'))
+      const parentId = text(await $.env.get('CLAUDE_CODE_SESSION_ID'))
+      // mine が null のままなら、あとの出来事は何も書かない
+      if (!isTracked({ isInteractive, id, hostId, parentId })) return
       const now = await $.clock.now()
       const kept = await $.store.get(SESSION + id)
       // 古い版の mod が書いた記録には無い項目を、既定で埋める
@@ -341,7 +346,7 @@ function open($: Engine): Promise<unknown> {
         // 止まっていたセッションが、同じ ID でまた動き出した
         endedAt: null,
         seenAt: now,
-        hostId: text(await $.env.get('CLAUDE_CODE_HOST_SESSION_ID')),
+        hostId,
         project: cwd.split(/[\\/]/).filter(part => part !== '').pop() ?? '',
         title: (await titleOf($)) ?? base.title,
       }
@@ -357,7 +362,7 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     await $.command.register({ name: 'tower-pane', description: w.commandDescription })
-    void open($).then(() => refresh($))
+    void open($, e.isInteractive).then(() => refresh($))
     $.clock.every(BEAT_MS, () => record($, () => ({ kind: 'beat' })))
     $.clock.every(POLL_MS, () => refresh($))
     void $.ui.open({ id: PANE, title: TITLE })
@@ -592,7 +597,7 @@ export const register: Register = (on, options) => {
               </Button>
             </Box>
             {/* 切り替えのアイコンが右端にそろうよう、片付けるアイコンはその左に置く */}
-            {canTidy(s) && (
+            {offersTidy(s) && (
               // 作業中の長い 1 行に押されても、アイコンは縮めない
               <Box flexShrink={0}>
                 <Button key={`tidy:${s.id}`} plain label={w.tidy} onPress={() => tidy($, s)}>

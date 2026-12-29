@@ -239,9 +239,24 @@ export const isUnreadDone = (s: Pick<TowerSession, 'status' | 'isUnread'>): bool
 export const readAtFor = (id: string, self: string | null, marked: unknown, now: number): number =>
   id === self ? now : typeof marked === 'number' ? marked : 0
 
-/** 一覧から片付けられるか。用が残っていないもの(待機中・停止中・切断)だけ。未読や要対応は、読まずに隠せないようにする */
+/** 片付けたものとして隠せるか。用が残っていないもの(待機中・停止中・切断)だけ。未読や要対応は、片付けた印が残っていても隠さない */
 export const canTidy = (s: Pick<TowerSession, 'status'>): boolean =>
   s.status === 'IDLE' || s.status === 'STOPPED' || s.status === 'DISCONNECTED'
+
+/**
+ * 片付けるアイコンを出すか。片付けると確認済みにもなるので、未確認の応答完了にも出す(押せば待機中になり、隠れる)。
+ * 要対応と作業中には出さない。隠すと、止まったままになる
+ */
+export const offersTidy = (s: Pick<TowerSession, 'status' | 'isUnread'>): boolean => canTidy(s) || isUnreadDone(s)
+
+/**
+ * このセッションを一覧に載せるか。人のいない自動実行(`claude -p`、SDK を使うアプリ)は載せない。
+ * Claude Desktop のセッションも「人が入力欄にいない」と届くことがあるので、Desktop の ID があれば載せる。
+ * ただし、Desktop のセッションの中から起動された自動実行は、親の環境変数ごと Desktop の ID を引き継ぐ。
+ * 親のセッション ID(parentId)が自分の ID と違えば、引き継いだだけなので載せない
+ */
+export const isTracked = (s: { isInteractive: boolean; id: string; hostId: string | null; parentId: string | null }): boolean =>
+  s.isInteractive || (s.hostId !== null && (s.parentId === null || s.parentId === s.id))
 
 /**
  * セッションが終わるとき、記録を残すか。プロセスが止まっただけなら残す(Claude Desktop のセッションは残っていて、開けば続けられる)。

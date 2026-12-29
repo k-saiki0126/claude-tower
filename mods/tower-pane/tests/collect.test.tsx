@@ -26,7 +26,12 @@ const BAND = {
 } as const
 
 /** mod の下に立つエンジンの代わり。モデルは reply を返し、渡された文と、届けた文を控える */
-function engine(on: On, store: Map<string, unknown>, reply: string) {
+function engine(
+  on: On,
+  store: Map<string, unknown>,
+  reply: string,
+  env: Record<string, string> = { CLAUDE_CODE_HOST_SESSION_ID: 'local_me' },
+) {
   on('store.get', (_, e) => ({ value: store.get(e.key) }))
   on('store.set', (_, e) => {
     store.set(e.key, e.value)
@@ -40,7 +45,7 @@ function engine(on: On, store: Map<string, unknown>, reply: string) {
   })
   on('store.keys', () => ({ value: [...store.keys()] }))
   const clock = mock.clock(on, { now: 1_000_000 })
-  mock.env(on, { CLAUDE_CODE_HOST_SESSION_ID: 'local_me' })
+  mock.env(on, env)
   on('command.register', () => ({ value: { command: 'tower-pane' } }))
   const opened: string[] = []
   on('ui.open', (_, e) => {
@@ -132,10 +137,10 @@ test('自分の出来事を共有の保存先に書き、別のセッション�
   expect((await ui.find({ type: 'Text', text: /^待機中$/ }))?.text).toBe('待機中')
 
   // ほかのセッションの応答完了は要対応ではないので、閉じたまま出る。開くと、確認済みにできる
-  // 未確認のうちは、片付けられない
+  // 未確認のうちから、片付けるアイコンは出ている(押すと確認済みにもなる)
   expect((await ui.find({ type: 'Text', text: /^応答完了\(未確認\)$/ }))?.text).toBe('応答完了(未確認)')
   expect((await ui.find({ type: 'Button', key: 'fold:done' }))?.props.label).toBe('▸ 資料の整理')
-  expect(await ui.find({ type: 'Button', key: 'tidy:done' })).toBeUndefined()
+  expect((await ui.find({ type: 'Button', key: 'tidy:done' }))?.props.label).toBe('一覧から片付ける')
   await ui.press({ key: 'fold:done' })
   // 回答待ちでないセッションの入力欄には、案内を出さない
   expect((await ui.findAll({ type: 'Text', text: /^実行前の確認/ })).length).toBe(1)
@@ -233,6 +238,73 @@ test('自分のセッションを片付けると確認済みにもなり、ほ�
   expect(seen.status).toBe('IDLE')
   expect(isTidied(seen, store.get('tidy:me'))).toBe(true)
   await ui.unmount()
+})
+
+test('未確認の応答完了のカードは、片付けるアイコン 1 回で確認済みになって一覧から消える', { options: { language: 'ja' } }, async ($, on) => {
+  const store = new Map<string, unknown>(Object.entries({
+    'session:done': {
+      ...newRecord('done', 1_000_000),
+      title: '資料の整理',
+      project: 'docs',
+      hostId: 'local_done',
+      status: 'COMPLETED',
+      lastReport: '整理しました。',
+      completedAt: 1_000_000,
+    },
+    'session:asking': {
+      ...newRecord('asking', 1_000_000),
+      title: '請求の修正',
+      project: 'billing',
+      hostId: 'local_asking',
+      status: 'WAITING_INPUT',
+      question: '方針 A で進めますか?',
+    },
+  }))
+  const { clock } = engine(on, store, '{}')
+  await $.session.start({ cwd: 'C:/work/claude-tower', surface: 'desktop', isInteractive: true })
+  await clock.advance(3000)
+
+  const ui = await $.ui.mount({ ...PANE, surface: 'desktop' })
+  // 回答待ちのカードには出ない
+  expect(await ui.find({ type: 'Button', key: 'tidy:asking' })).toBeUndefined()
+  expect(store.has('read:done')).toBe(false)
+  await ui.press({ key: 'tidy:done' })
+  expect(typeof store.get('read:done')).toBe('number')
+  expect(await ui.find({ type: 'Button', key: 'fold:done' })).toBeUndefined()
+  expect(await ui.find({ type: 'Button', key: 'fold:asking' })).toBeDefined()
+  await ui.unmount()
+})
+
+test('自動実行のセッション(claude -p)は、自分の記録を書かない', { options: { language: 'ja' } }, async ($, on) => {
+  const headless = { cwd: 'C:/work/run', surface: null, isInteractive: false } as const
+  const turn = { answer: '議事録です。', reason: 'answer', durationMs: 10, isAborted: false, turnId: 't1' } as const
+
+  // アプリが単独で起動したもの
+  const alone = new Map<string, unknown>()
+  const first = engine(on, alone, '{}', {})
+  await $.session.start(headless)
+  await $.prompt.submit({ text: '議事録を書いて', wait: false, origin: { kind: 'composer' } })
+  await $.turn.complete(turn)
+  await first.clock.advance(120_000)
+  await $.session.end({ sessionId: 'me', resume: { id: 'me' }, reason: 'other' })
+  expect([...alone.keys()]).toEqual([])
+})
+
+test('Desktop のセッションの中から起動された自動実行は、Desktop の ID を引き継いでいても記録を書かない', { options: { language: 'ja' } }, async ($, on) => {
+  const store = new Map<string, unknown>()
+  const { clock } = engine(on, store, '{}', { CLAUDE_CODE_HOST_SESSION_ID: 'local_parent', CLAUDE_CODE_SESSION_ID: 'parent' })
+  await $.session.start({ cwd: 'C:/work/run', surface: null, isInteractive: false })
+  await $.turn.complete({ answer: '議事録です。', reason: 'answer', durationMs: 10, isAborted: false, turnId: 't1' })
+  await clock.advance(120_000)
+  expect([...store.keys()]).toEqual([])
+})
+
+test('Desktop のセッションは、人が入力欄にいないと届いても記録を書く', { options: { language: 'ja' } }, async ($, on) => {
+  const store = new Map<string, unknown>()
+  const { clock } = engine(on, store, '{}')
+  await $.session.start({ cwd: 'C:/work/claude-tower', surface: null, isInteractive: false })
+  await clock.settle()
+  expect((store.get('session:me') as SessionRecord).hostId).toBe('local_me')
 })
 
 test('会話の行の右クリックに「Tower を開く」が出て、選ぶとパネルが開く', { options: { language: 'ja' } }, async ($, on) => {
