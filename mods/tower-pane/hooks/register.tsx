@@ -20,6 +20,7 @@ import {
   isUnreadDone,
   isRecord,
   keepsRecord,
+  latestPerHost,
   readAtFor,
   needsAttention,
   openerFor,
@@ -46,12 +47,10 @@ const SESSION_SWITCH_ICON =
   '<path d="M6 16H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v2"/>' +
   '<rect x="6" y="7" width="16" height="14" rx="2.5"/>' +
   '<path d="M10 14h8"/><path d="m15 11 3 3-3 3"/></svg>'
-// 片付けるアイコン: ふたの付いた箱。色は切り替えのアイコンと同じ
+// 片付けるアイコン: ×印。ふたの付いた箱は、Claude Desktop のアーカイブと取り違える。色は切り替えのアイコンと同じ
 const TIDY_ICON =
   '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#8c8c8c" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' +
-  '<rect x="2" y="3" width="20" height="5" rx="1.5"/>' +
-  '<path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/>' +
-  '<path d="M10 12.5h4"/></svg>'
+  '<path d="M6 6l12 12"/><path d="M18 6 6 18"/></svg>'
 const POLL_MS = 3000
 
 const view = atom({ plugin: 'tower-pane', key: 'view' } as const, { kind: 'loading' } as TowerView, {
@@ -120,7 +119,7 @@ async function forget($: Engine, id: string): Promise<void> {
 
 /** 一覧に出すセッションを読む。長く音沙汰の無い記録は、読んだついでに消す。片付けたものは出さない */
 async function sessionsNow($: Engine, now: number): Promise<TowerSession[]> {
-  const found: TowerSession[] = []
+  const records: SessionRecord[] = []
   for (const key of await $.store.keys()) {
     if (!key.startsWith(SESSION)) continue
     const record = await $.store.get(key)
@@ -130,6 +129,10 @@ async function sessionsNow($: Engine, now: number): Promise<TowerSession[]> {
       await forget($, record.id)
       continue
     }
+    records.push(record)
+  }
+  const found: TowerSession[] = []
+  for (const record of latestPerHost(records, now)) {
     const readAt = readAtFor(record.id, mine?.id ?? null, await $.store.get(READ + record.id), now)
     const session = toSession(record, readAt, now, w)
     if (!isTidied(session, await $.store.get(TIDY + record.id))) found.push(session)
@@ -593,7 +596,7 @@ export const register: Register = (on, options) => {
               // 作業中の長い 1 行に押されても、アイコンは縮めない
               <Box flexShrink={0}>
                 <Button key={`tidy:${s.id}`} plain label={w.tidy} onPress={() => tidy($, s)}>
-                  {Svg !== null ? <Svg source={TIDY_ICON} alt={w.tidy} width={20} height={20} /> : '⊟'}
+                  {Svg !== null ? <Svg source={TIDY_ICON} alt={w.tidy} width={20} height={20} /> : '×'}
                 </Button>
               </Box>
             )}

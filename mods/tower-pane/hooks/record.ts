@@ -249,6 +249,19 @@ export const canTidy = (s: Pick<TowerSession, 'status'>): boolean =>
  */
 export const keepsRecord = (reason: string): boolean => reason !== 'clear' && reason !== 'resume' && reason !== 'unload'
 
+/**
+ * Claude Desktop のセッションごとに、前のプロセスの記録を除く。
+ * プロセスが動き直すと ID が変わり、同じセッション(同じ hostId)の記録がもう 1 つできる。
+ * 除くのは、止まったか生存の印が途絶えたもので、同じセッションにもっと新しい記録があるものだけ
+ */
+export function latestPerHost(records: SessionRecord[], now: number): SessionRecord[] {
+  const isOver = (r: SessionRecord) => (r.endedAt ?? null) !== null || now - r.seenAt > STALE_MS
+
+  return records.filter(
+    r => r.hostId === null || !isOver(r) || !records.some(o => o.hostId === r.hostId && o.seenAt > r.seenAt),
+  )
+}
+
 /** 片付けたままか。tidiedAt は片付けた時刻。そのあとに動き(指示、応答、要対応)があれば、また出す */
 export const isTidied = (s: Pick<TowerSession, 'status' | 'since'>, tidiedAt: unknown): boolean =>
   canTidy(s) && typeof tidiedAt === 'number' && tidiedAt >= s.since

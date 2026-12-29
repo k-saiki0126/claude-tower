@@ -10,6 +10,7 @@ import {
   isTidied,
   isUnreadDone,
   keepsRecord,
+  latestPerHost,
   readAtFor,
   needsAttention,
   bandKey,
@@ -461,4 +462,28 @@ test('英語: 待たせている時間、貼ったものの印、帯、記録に
   expect(bandText(many, null, EN)).toBe(
     'Needs attention (4): a (Waiting for answer · 10 min), b (Waiting for answer · 9 min), c (Waiting for answer · 8 min), and more',
   )
+})
+
+test('同じ Claude Desktop のセッションの、前のプロセスの記録は出さない', async () => {
+  const now = 10 * 60 * 60_000
+  const at = (id: string, hostId: string | null, seenAt: number, endedAt: number | null): SessionRecord => ({
+    ...newRecord(id, seenAt),
+    hostId,
+    endedAt,
+  })
+  // プロセスが動き直すたびに ID が変わる。前のプロセスの記録は、止まったものとして残っている
+  const first = at('p1', 'local_a', now - 200 * 60_000, now - 200 * 60_000)
+  const second = at('p2', 'local_a', now - 40 * 60_000, now - 40 * 60_000)
+  const live = at('p3', 'local_a', now, null)
+  const other = at('q1', 'local_b', now - 60 * 60_000, now - 60 * 60_000)
+  expect(latestPerHost([first, second, live, other], now).map(r => r.id)).toEqual(['p3', 'q1'])
+  // いまのプロセスも止まったら、最後のものだけを残す
+  expect(latestPerHost([first, second], now).map(r => r.id)).toEqual(['p2'])
+  // 生存の印が途絶えた前のプロセス(終了の知らせが無かった)も、新しいものがあれば出さない
+  const lost = at('p0', 'local_a', now - STALE_MS - 1, null)
+  expect(latestPerHost([lost, live], now).map(r => r.id)).toEqual(['p3'])
+  // 動いているもの同士は、同じ印でも両方出す。印の無いもの(端末版)はまとめない
+  const twin = at('p4', 'local_a', now - 1000, null)
+  expect(latestPerHost([twin, live], now).map(r => r.id)).toEqual(['p4', 'p3'])
+  expect(latestPerHost([at('t1', null, now - 60_000, now - 60_000), at('t2', null, now, null)], now).map(r => r.id)).toEqual(['t1', 't2'])
 })
